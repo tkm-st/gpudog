@@ -29,7 +29,9 @@ release's section.
 
 *   `max_hold_ms` in `config.toml`: how long one request may hold its GPUs,
     counted from the grant. The default, `0`, means no limit. A reload
-    applies it to later grants only.
+    applies it to later grants only. See
+    [Hold limit](https://github.com/tkm-st/gpudog/blob/main/docs/administration/configuration.md#hold-limit) before
+    setting it.
 *   With a hold limit, `gpudog run` ends its `holding gpu(s)` line with
     `; hold limit <duration>`. When the limit ends it prints
     `the hold limit of <duration> has ended; stopping the command (SIGKILL in 30s)`,
@@ -49,12 +51,16 @@ release's section.
     `0` and is at most `99`. A reload applies them to later grants only.
     An out-of-range `idle_stop_ms` is ignored with the warning
     `ignoring 'idle_stop_ms': must be 0 (off) or between 60000 and 4294967295`.
+    Do not set it where NVML does not list the processes using a GPU (for
+    example WSL2 without WSLg): every job would look idle and be stopped.
+    See [Idle stop](https://github.com/tkm-st/gpudog/blob/main/docs/administration/configuration.md#idle-stop) before
+    setting it.
 *   With an idle limit, `gpudog run` ends its `holding gpu(s)` line with
     `; idle limit <duration>`. When the daemon finds the GPUs idle for that
     long, it prints
     `the GPUs were idle for the idle limit of <duration>; stopping the command (SIGKILL in 30s)`
-    and stops the command as at the hold limit. If something else reads
-    the reservation's connection, it prints
+    and stops the command as at the hold limit. If the command itself
+    reads the connection to `gpudogd` that it inherits, it prints
     `unexpected data on the reservation's connection (does the command read it?); the idle limit is no longer watched`.
     `gpudog run` fails before starting the command with
     `cannot watch the reservation for an idle stop: ...` when it cannot
@@ -79,6 +85,11 @@ release's section.
     message asks a holder to stop its command. Clients and daemons of
     earlier versions refuse each other with `protocol version mismatch`;
     upgrade both.
+*   The packaged `/etc/gpudog/config.toml` lists the three new settings,
+    commented out. If you edited the file, the upgrade asks whether to keep
+    it; keeping it (`N`) is safe, as every new setting is off by default.
+    Scripted upgrades need `--force-confold`; see
+    [Debian package](https://github.com/tkm-st/gpudog/blob/main/docs/installation.md#debian-package).
 
 ## [0.0.1] - 2026-11-15
 

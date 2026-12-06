@@ -6,6 +6,8 @@ gpudog (0.0.2-1) unstable; urgency=medium
     command the same way when the daemon finds its GPUs idle for that long.
   * Show the hold and idle limits in gpudog dash.
   * Wire protocol version 8: upgrade gpudog and gpudogd together.
+  * List the new settings, commented out, in /etc/gpudog/config.toml. An
+    edited file brings up the conffile prompt; keeping it is safe.
 
  -- Takuma Saito <33742727+tkm-st@users.noreply.github.com>  Sun, 06 Dec 2026 23:22:45 +0900
 
