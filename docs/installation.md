@@ -13,10 +13,10 @@ Releases are at <https://github.com/tkm-st/gpudog/releases>. Each has these
 files, built for x86-64 Linux with glibc 2.28 or later (`ldd --version`
 shows yours).
 
-`<version>` is the release tag without its `v`, such as `0.0.1`. For a
-prerelease such as `v0.0.2-rc.1`, the package file is
-`gpudog_0.0.2-rc.1-1_amd64.deb`, and apt lists it as version
-`0.0.2~rc.1-1`.
+`<version>` is the release tag without its `v`, such as `0.0.2`. For a
+prerelease such as `v0.0.3-rc.1`, the package file is
+`gpudog_0.0.3-rc.1-1_amd64.deb`, and apt lists it as version
+`0.0.3~rc.1-1`.
 
 | File | Contents |
 | -- | -- |
@@ -31,7 +31,7 @@ for the client alone. Check them before you unpack or install anything:
 
 ```shell-session
 $ sha256sum --check --ignore-missing SHA256SUMS
-gpudog_0.0.1-1_amd64.deb: OK
+gpudog_0.0.2-1_amd64.deb: OK
 ```
 
 Every file you downloaded must say `OK` (here, only the package was
@@ -49,7 +49,7 @@ Then install what you downloaded:
     downloaded package too. Then:
 
     ```shell-session
-    $ sudo apt install ./gpudog_0.0.1-1_amd64.deb
+    $ sudo apt install ./gpudog_0.0.2-1_amd64.deb
     ```
 
 *   **Client only**, for example next to a
@@ -57,7 +57,7 @@ Then install what you downloaded:
     unpack the tarball in that directory and install `gpudog`:
 
     ```shell-session
-    $ tar -xzf gpudog-0.0.1-x86_64-linux-gnu.tar.gz
+    $ tar -xzf gpudog-0.0.2-x86_64-linux-gnu.tar.gz
     $ sudo install -m 0755 bin/gpudog /usr/local/bin/gpudog
     ```
 
@@ -70,12 +70,12 @@ Then install what you downloaded:
 The default target of the repository's `Dockerfile` builds an image that
 contains only `gpudogd`.
 In a clone of the repository, check out the tag of the release you install
-the clients from (for example `v0.0.1`; see the
+the clients from (for example `v0.0.2`; see the
 [releases page](https://github.com/tkm-st/gpudog/releases)), so that both
 speak the same protocol:
 
 ```shell-session
-$ git checkout v0.0.1
+$ git checkout v0.0.2
 $ docker build -t gpudogd .
 ```
 
@@ -120,7 +120,7 @@ With cargo-deb installed, build and install the package:
 ```shell-session
 $ cargo build --locked --release --workspace
 $ cargo deb -p gpudogd --no-build
-$ sudo apt install ./target/debian/gpudog_0.0.1-1_amd64.deb
+$ sudo apt install ./target/debian/gpudog_0.0.2-1_amd64.deb
 $ systemctl status gpudogd
 ```
 
@@ -170,7 +170,7 @@ is a configuration file of the package:
     giving the path of your package file:
 
     ```shell-session
-    $ sudo apt-get install -o Dpkg::Options::=--force-confold ./gpudog_0.0.1-1_amd64.deb
+    $ sudo apt-get install -o Dpkg::Options::=--force-confold ./gpudog_0.0.2-1_amd64.deb
     ```
 
 Choose either this service or a Docker daemon, not both on the same socket.
@@ -180,7 +180,7 @@ environment. For glibc >= 2.28, use the dedicated
 
 ```shell-session
 $ python3 scripts/release-check.py --output tmp/my-release
-$ sudo apt install ./tmp/my-release/gpudog_0.0.1-1_amd64.deb
+$ sudo apt install ./tmp/my-release/gpudog_0.0.2-1_amd64.deb
 ```
 
 For a Docker daemon and native host clients, install only the exported
@@ -230,7 +230,7 @@ This works even after the upgrade replaced the file:
 $ systemctl is-active gpudogd
 active
 $ sudo /proc/$(systemctl show -p MainPID --value gpudogd)/exe --version
-gpudogd 0.0.1 (protocol v8)
+gpudogd 0.0.2 (protocol v8)
 ```
 
 If `gpudog dash` shows the mismatch, read the
@@ -268,7 +268,7 @@ Both programs print their version and the wire protocol version:
 
 ```shell-session
 $ gpudog --version
-gpudog 0.0.1 (protocol v8)
+gpudog 0.0.2 (protocol v8)
 ```
 
 The client and the daemon must use the same protocol version. If they do not,

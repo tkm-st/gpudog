@@ -147,11 +147,7 @@ Before publishing (steps 1 to 3 are needed once per repository):
     the `0.0.2` section while it is still `Unreleased`, and its release
     page then shows that heading. After a release, add
     `## [<next version>] - Unreleased` above it for the changes that follow.
-7.  With the second Debian changelog entry, remove the
-    `initial-upload-closes-no-bugs` override from
-    `packaging/debian/lintian-overrides`; `lintian -I` reports it as
-    `unused-override` if it stays.
-8.  Merge the intended changes and confirm CI is green. Create a tag at that
+7.  Merge the intended changes and confirm CI is green. Create a tag at that
     exact commit and push it explicitly:
 
     ```shell
@@ -240,7 +236,7 @@ the tar archive, Debian package and `SHA256SUMS` in the same directory, then
 extract the archive, which restores `bin/` next to them:
 
 ```shell
-tar -xzf gpudog-0.0.1-x86_64-linux-gnu.tar.gz
+tar -xzf gpudog-0.0.2-x86_64-linux-gnu.tar.gz
 sha256sum --check --strict SHA256SUMS
 ```
 

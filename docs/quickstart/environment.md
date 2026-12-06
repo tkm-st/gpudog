@@ -91,7 +91,7 @@ Inspect a trusted build before deployment:
 ```shell-session
 $ readelf --version-info target/release/gpudog
 $ readelf --version-info target/release/gpudogd
-$ dpkg-deb --field target/debian/gpudog_0.0.1-1_amd64.deb Depends
+$ dpkg-deb --field target/debian/gpudog_0.0.2-1_amd64.deb Depends
 ```
 
 Use `python3 scripts/release-check.py` for portable tar/`.deb` artifacts and

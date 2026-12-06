@@ -9,7 +9,7 @@ No image is published, so build it from a clone of the repository, then run
 it with access to every GPU and the socket directory shared with the host:
 
 ```shell-session
-$ git checkout v0.0.1      # the release your clients come from
+$ git checkout v0.0.2      # the release your clients come from
 $ docker build -t gpudogd .
 $ docker run -d --name gpudogd --restart unless-stopped --pid=host --userns=host --gpus all \
     -v /run/gpudog:/run/gpudog \
@@ -52,7 +52,7 @@ release and check it first (see
 [From a GitHub release](../installation.md#from-a-github-release)), then:
 
 ```shell-session
-$ sudo apt install ./gpudog_0.0.1-1_amd64.deb
+$ sudo apt install ./gpudog_0.0.2-1_amd64.deb
 $ systemctl status gpudogd
 ```
 

@@ -1,3 +1,14 @@
+gpudog (0.0.2-1) unstable; urgency=medium
+
+  * Add max_hold_ms: gpudog run stops its command, with SIGTERM and then
+    SIGKILL, when a request has held its GPUs for that long.
+  * Add idle_stop_ms and idle_utilization_percent: gpudog run stops its
+    command the same way when the daemon finds its GPUs idle for that long.
+  * Show the hold and idle limits in gpudog dash.
+  * Wire protocol version 8: upgrade gpudog and gpudogd together.
+
+ -- Takuma Saito <33742727+tkm-st@users.noreply.github.com>  Sun, 06 Dec 2026 23:22:45 +0900
+
 gpudog (0.0.1-1) unstable; urgency=medium
 
   * Initial release.
