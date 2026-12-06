@@ -47,6 +47,8 @@ release's section.
     GPU utilization that still counts as idle. `idle_stop_ms` defaults to
     `0`, never, and is otherwise at least `60000`; the threshold defaults to
     `0` and is at most `99`. A reload applies them to later grants only.
+    An out-of-range `idle_stop_ms` is ignored with the warning
+    `ignoring 'idle_stop_ms': must be 0 (off) or between 60000 and 4294967295`.
 *   With an idle limit, `gpudog run` ends its `holding gpu(s)` line with
     `; idle limit <duration>`. When the daemon finds the GPUs idle for that
     long, it prints
@@ -54,6 +56,11 @@ release's section.
     and stops the command as at the hold limit. If something else reads
     the reservation's connection, it prints
     `unexpected data on the reservation's connection (does the command read it?); the idle limit is no longer watched`.
+    `gpudog run` fails before starting the command with
+    `cannot watch the reservation for an idle stop: ...` when it cannot
+    watch for the daemon's idle stop, and with
+    `cannot take ownership of the reservation: the daemon sent more data after the grant`
+    when the daemon sends anything right after the grant.
 *   The daemon's grant line ends with `idle_stop_ms=<ms>` when there is an
     idle limit. Reaching it is logged once:
     `idle for <ms> ms; asked the client to stop its command; the reservation is kept until the client closes it`,
