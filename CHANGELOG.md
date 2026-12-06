@@ -60,7 +60,7 @@ release's section.
     long, it prints
     `the GPUs were idle for the idle limit of <duration>; stopping the command (SIGKILL in 30s)`
     and stops the command as at the hold limit. If the command itself
-    reads the connection to `gpudogd` that it inherits, it prints
+    reads the connection to `gpudogd` that it inherits, `gpudog run` prints
     `unexpected data on the reservation's connection (does the command read it?); the idle limit is no longer watched`.
     `gpudog run` fails before starting the command with
     `cannot watch the reservation for an idle stop: ...` when it cannot
@@ -87,8 +87,10 @@ release's section.
     upgrade both.
 *   The packaged `/etc/gpudog/config.toml` lists the three new settings,
     commented out. If you edited the file, the upgrade asks whether to keep
-    it; keeping it (`N`) is safe, as every new setting is off by default.
-    Scripted upgrades need `--force-confold`; see
+    it; keeping it (`N`) is safe, as every new setting is off by default,
+    and saves the package's version as `config.toml.dpkg-dist`.
+    Unattended upgrades of an edited file need
+    `-o Dpkg::Options::=--force-confold`; see
     [Debian package](https://github.com/tkm-st/gpudog/blob/main/docs/installation.md#debian-package).
 
 ## [0.0.1] - 2026-11-15
