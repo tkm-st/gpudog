@@ -23,6 +23,33 @@ release's section.
     [Upgrading the package](https://github.com/tkm-st/gpudog/blob/main/docs/installation.md#upgrading-the-package)
     for when to restart.
 
+## [0.0.3] - Unreleased
+
+### Added
+
+*   `allocation_order` in `config.toml`: the GPUs `gpudog run` without `-g`
+    uses first when they are free, in that order, as `GPU-<uuid>` strings. Other GPUs
+    follow by daemon GPU number, the order used until now and still the
+    default. A request never waits for a listed GPU while another is free.
+    A reload applies it to later grants and logs
+    `configuration reloaded: allocation_order`. A UUID the daemon did not
+    find at startup is skipped with the warning
+    `allocation_order names GPU-..., which was not found when gpudogd started; ignoring it`;
+    a malformed value stops startup, as for `devices`. See
+    [Choosing which GPUs are used first](https://github.com/tkm-st/gpudog/blob/main/docs/administration/configuration.md#choosing-which-gpus-are-used-first).
+
+### Changed
+
+*   With `allocation_order` set, a job's GPUs are listed in that order: the
+    first is its CUDA number `0`, and `holding gpu(s)`, `gpudog dash` and the
+    daemon's log may show daemon GPU numbers such as `2,0`.
+*   A `devices` list of more than 1024 entries is refused with
+    `devices lists more than 1024 GPUs`.
+*   The packaged `/etc/gpudog/config.toml` lists `allocation_order`,
+    commented out. If you edited the file, the upgrade asks whether to keep
+    it; keeping it (`N`) is safe. See
+    [Debian package](https://github.com/tkm-st/gpudog/blob/main/docs/installation.md#debian-package).
+
 ## [0.0.2] - 2026-12-06
 
 ### Added

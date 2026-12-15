@@ -2360,3 +2360,41 @@ async fn a_holder_on_a_retiring_gpu_is_never_found_idle() {
     assert_eq!(idle_ms(&service), 0);
     assert!(service.with_scheduler(|s| s.holds(1)));
 }
+
+#[tokio::test]
+async fn allocation_order_picks_free_gpus_and_reloads_forward_only() {
+    let (sink, events) = recording_log();
+    let mut config = test_config(scratch_socket());
+    config.allocation_order = uuids(&["GPU-static-2", "GPU-missing", "GPU-static-0"]);
+    let service =
+        Service::start(Arc::new(StaticInventory::with_count(3)), None, config, sink).unwrap();
+    let warning =
+        "allocation_order names GPU-missing, which was not found when gpudogd started; ignoring it";
+    assert!(events
+        .lock()
+        .unwrap()
+        .contains(&(LogLevel::Warning, warning.to_owned())));
+
+    // Granted in the configured order, the first GPU first.
+    let mut first = Client::ready(&service).await;
+    assert_eq!(
+        granted(&first.acquire(want(2)).await),
+        (vec![2, 0], uuids(&["GPU-static-2", "GPU-static-0"]))
+    );
+
+    // A reload changes the next choice and leaves the holder alone.
+    drop(first);
+    eventually(|| !service.with_scheduler(|s| s.is_held(Slot(2)))).await;
+    let mut holder = Client::ready(&service).await;
+    assert!(is_granted(&holder.acquire(want(1)).await));
+    let mut config = service.config();
+    config.allocation_order = uuids(&["GPU-static-1"]);
+    service.reconfigure(&config, None).unwrap();
+    assert_eq!(service.config().allocation_order, uuids(&["GPU-static-1"]));
+    assert!(service.with_scheduler(|s| s.is_held(Slot(2))));
+    let mut next = Client::ready(&service).await;
+    assert_eq!(
+        granted(&next.acquire(want(1)).await),
+        (vec![1], uuids(&["GPU-static-1"]))
+    );
+}

@@ -30,9 +30,15 @@ fn scratch_socket() -> PathBuf {
 }
 
 fn start(gpus: u32) -> Service {
+    start_ordered(gpus, &[])
+}
+
+/// [`start`] with an `allocation_order` naming these devices.
+fn start_ordered(gpus: u32, order: &[u32]) -> Service {
     let config = ServiceConfig {
         socket_path: scratch_socket(),
         require_secure_directory: false,
+        allocation_order: order.iter().map(|&index| support::uuid(index)).collect(),
         ..ServiceConfig::default()
     };
     Service::start(
@@ -137,6 +143,23 @@ async fn run_hands_the_child_its_gpus_through_the_cuda_variables() {
         support::uuid(1),
         support::uuid(3)
     )));
+}
+
+#[tokio::test]
+async fn the_first_gpu_in_the_allocation_order_is_the_childs_cuda_0() {
+    let service = start_ordered(3, &[2, 0]);
+    let outcome = output(run_on(
+        &service,
+        &["-n", "2"],
+        &["sh", "-c", "echo $CUDA_VISIBLE_DEVICES"],
+    ))
+    .await;
+    assert_eq!(
+        outcome.stdout.trim(),
+        format!("{},{}", support::uuid(2), support::uuid(0)),
+        "{}",
+        outcome.stderr
+    );
 }
 
 #[tokio::test]

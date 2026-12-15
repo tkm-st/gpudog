@@ -21,7 +21,7 @@ use toml::{Table, Value};
 
 use crate::service::ServiceConfig;
 use gpudog_core::protocol::{
-    is_valid_gpu_uuid, same_uuid, sanitize_display_text, MAX_HOLD_LIMIT_MS,
+    is_valid_gpu_uuid, same_uuid, sanitize_display_text, MAX_GPU_COUNT, MAX_HOLD_LIMIT_MS,
 };
 
 /// Everything `config.toml` can set.
@@ -69,7 +69,7 @@ pub struct ConfigError(pub String);
 
 /// Every key this build understands. Anything else earns a warning: a newer
 /// config must not stop an older daemon, but a typo must not be silent.
-const KNOWN_KEYS: [&str; 14] = [
+const KNOWN_KEYS: [&str; 15] = [
     "log_directory",
     "socket_path",
     "socket_mode",
@@ -80,6 +80,7 @@ const KNOWN_KEYS: [&str; 14] = [
     "max_held_per_uid",
     "max_queued_per_uid",
     "devices",
+    "allocation_order",
     "watch_unmanaged_ms",
     "max_hold_ms",
     "idle_stop_ms",
@@ -207,33 +208,45 @@ fn line_and_column(text: &str, offset: usize) -> (usize, usize) {
     (line, column)
 }
 
-/// Reads `devices`. Unlike every other key, a malformed value is fatal:
-/// falling back to the default would make the daemon hand out every GPU on
-/// the machine, which is the opposite of what was asked.
+/// Reads `devices`. Unlike most keys, a malformed value is fatal: falling
+/// back to the default would make the daemon hand out every GPU on the
+/// machine, which is the opposite of what was asked.
 fn read_devices(table: &Table) -> Result<Option<Vec<String>>, String> {
-    const NOT_AN_ARRAY: &str = "devices must be an array of \"GPU-<uuid>\" strings";
-    let Some(node) = table.get("devices") else {
+    let devices = read_uuid_list(table, "devices")?;
+    if devices.as_ref().is_some_and(Vec::is_empty) {
+        return Err("devices must list at least one GPU; omit it to manage every GPU".to_owned());
+    }
+    Ok(devices)
+}
+
+/// Reads a `"GPU-<uuid>"` array such as `devices` or `allocation_order`,
+/// refusing anything else and repeats. Fatal like `devices`: a list that
+/// was meant to say something about GPUs must not be half applied.
+fn read_uuid_list(table: &Table, key: &str) -> Result<Option<Vec<String>>, String> {
+    let not_an_array = || format!("{key} must be an array of \"GPU-<uuid>\" strings");
+    let Some(node) = table.get(key) else {
         return Ok(None);
     };
     let Value::Array(array) = node else {
-        return Err(NOT_AN_ARRAY.to_owned());
+        return Err(not_an_array());
     };
-    if array.is_empty() {
-        return Err("devices must list at least one GPU; omit it to manage every GPU".to_owned());
+    // No daemon has more GPUs, and the check for repeats is quadratic.
+    if array.len() > MAX_GPU_COUNT as usize {
+        return Err(format!("{key} lists more than {MAX_GPU_COUNT} GPUs"));
     }
     let mut uuids: Vec<String> = Vec::with_capacity(array.len());
     for element in array {
         let Value::String(value) = element else {
-            return Err(NOT_AN_ARRAY.to_owned());
+            return Err(not_an_array());
         };
         if !is_valid_gpu_uuid(value) {
             return Err(format!(
-                "devices entry '{}' is not a GPU UUID such as \"GPU-8f6a...\" (see nvidia-smi -L)",
+                "{key} entry '{}' is not a GPU UUID such as \"GPU-8f6a...\" (see nvidia-smi -L)",
                 sanitize_display_text(value.as_bytes())
             ));
         }
         if uuids.iter().any(|seen| same_uuid(seen, value)) {
-            return Err(format!("devices lists {value} more than once"));
+            return Err(format!("{key} lists {value} more than once"));
         }
         uuids.push(value.clone());
     }
@@ -278,8 +291,13 @@ impl DaemonConfig {
 
         let devices = read_devices(&table)
             .map_err(|complaint| ConfigError(format!("{origin}: {complaint}")))?;
+        let allocation_order = read_uuid_list(&table, "allocation_order")
+            .map_err(|complaint| ConfigError(format!("{origin}: {complaint}")))?;
         if devices.is_some() {
             self.devices = devices;
+        }
+        if let Some(order) = allocation_order {
+            self.service.allocation_order = order;
         }
 
         let mut r = Reader {
@@ -475,7 +493,8 @@ impl DaemonConfig {
     /// The limits a reload changes, as `key old -> new`, in a fixed order:
     /// `max_connections`, `max_connections_per_uid`, `handshake_timeout_ms`,
     /// the scheduler caps, `max_hold_ms`, `idle_stop_ms`,
-    /// `idle_utilization_percent`, then `watch_unmanaged_ms`.
+    /// `idle_utilization_percent`, `watch_unmanaged_ms`, then
+    /// `allocation_order` (its name only).
     pub fn limit_changes(&self, new: &Self) -> Vec<String> {
         let (old, new) = (&self.service, &new.service);
         let mut changes = Vec::new();
@@ -529,6 +548,10 @@ impl DaemonConfig {
             old.watch_unmanaged_ms.to_string(),
             new.watch_unmanaged_ms.to_string(),
         );
+        // A list of UUIDs is too long for `old -> new`; the name says enough.
+        if old.allocation_order != new.allocation_order {
+            changes.push("allocation_order".to_owned());
+        }
         changes
     }
 }

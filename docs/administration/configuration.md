@@ -4,8 +4,8 @@
 `/etc/gpudog/config.toml`. Use `--config` to choose a different file.
 
 *   The Debian package installs this file with every setting commented out,
-    showing its default (`devices` shows an example). Uncomment a line to
-    change that setting. See
+    showing its default (`devices` and `allocation_order` show examples).
+    Uncomment a line to change that setting. See
     [Debian package](../installation.md#debian-package) for what upgrades and
     `apt purge` do with it.
 *   If the default file does not exist, the built-in defaults are used, and
@@ -37,6 +37,7 @@
 | `idle_stop_ms` | integer: `0`, or 60,000–4,294,967,295 | `0` | Milliseconds one request's GPUs may stay idle, counted from the grant, before `gpudog run` stops the command. `0` means never. See [Idle stop](#idle-stop). |
 | `idle_utilization_percent` | integer (0–99) | `0` | Highest GPU utilization, in percent, at which a job's GPU processes still count as idle. See [Idle stop](#idle-stop). |
 | `devices` | array of strings | all GPUs | GPUs this daemon manages, as `GPU-<uuid>` strings from `nvidia-smi -L`. See [Managing some GPUs](#managing-some-gpus). |
+| `allocation_order` | array of strings | daemon GPU number order | GPUs that requests for a number of GPUs use first when they are free, in this order, as `GPU-<uuid>` strings. See [Choosing which GPUs are used first](#choosing-which-gpus-are-used-first). |
 
 A value of `0` for a limit stops startup, except for `max_hold_ms` and
 `idle_stop_ms` (where `0` means no limit) and `idle_utilization_percent`
@@ -185,11 +186,46 @@ devices = [
 *   The daemon enumerates its own CUDA view and refuses to start if a listed
     UUID does not exist or is outside that view. Numeric/empty visibility
     restrictions are not ignored. MIG-enabled visible GPUs are refused too.
-*   Unlike other keys, an invalid `devices` value stops startup instead of
+*   Unlike most keys, an invalid `devices` value stops startup instead of
     being ignored: falling back to "every GPU" would hand out GPUs the
     administrator meant to keep out. That covers a value that is not an array
     of strings, an empty array, an entry that is not a `GPU-<uuid>`
     (`MIG-` instances are not supported), and a repeated entry.
+
+## Choosing which GPUs are used first
+
+When a user asks for a number of GPUs (`gpudog run` with `-n`, or with
+neither `-n` nor `-g`), the daemon by default grants the free GPUs with the lowest
+[daemon GPU numbers](../concepts.md#gpu-numbers). To make some GPUs go first,
+for example the fastest ones, or to keep the GPU with the most memory until
+last, list UUIDs in the order you want them used:
+
+```toml
+allocation_order = [
+    "GPU-1c2d3e4f-aaaa-bbbb-cccc-ddddeeeeffff",
+    "GPU-8f6a1c2d-0000-1111-2222-333344445555",
+]
+```
+
+*   Free GPUs in the list are granted first, in its order. GPUs not in the
+    list come after them, by daemon GPU number. To leave one GPU until last,
+    list every other GPU.
+*   The order only chooses among free GPUs. A request never waits for a
+    listed GPU while another GPU it can use is free.
+*   A job granted several GPUs sees them in this order: the first one is
+    its CUDA number `0`. Daemon GPU numbers in `holding gpu(s)`, `dash` and
+    the log follow the same order, so they may read `2,0`.
+*   It does not apply to `gpudog run -g`, which asks for particular GPUs,
+    and it does not change which waiting request is served next.
+*   A listed GPU that this daemon does not manage (see `devices`) is
+    skipped. A UUID of a GPU that the daemon did not find when it started
+    is skipped with the warning
+    `allocation_order names GPU-..., which was not found when gpudogd started; ignoring it`,
+    at startup and at every reload, so a replaced GPU does not stop the
+    daemon.
+*   As with `devices`, a value that is not an array of `GPU-<uuid>` strings,
+    or that repeats a GPU, stops startup, and a reload with one is refused.
+    An empty array means the default order.
 
 ## Precedence
 
@@ -204,12 +240,15 @@ Only options you actually type on the command line override the file.
 ## Errors and warnings
 
 *   **Unknown keys**, **values of the wrong type** and **integers outside the
-    range the setting can hold** are reported on standard error (the journal
+    range the setting can hold** (except in `devices` and
+    `allocation_order`, below) are reported on standard error (the journal
     under systemd), and then ignored. This lets a configuration
     written for a newer version still start an older daemon.
 *   **A file that is not valid TOML** stops startup.
 *   **A value that cannot be used**, such as `max_held_per_uid = 0` or
-    a `devices` list with a GPU that does not exist, stops startup. The daemon never
+    a `devices` list with a GPU that does not exist, stops startup. So does
+    a `devices` or `allocation_order` that is not a list of `GPU-<uuid>`
+    strings, repeats a GPU or has more than 1024 entries. The daemon never
     runs with only part of a configuration applied.
 
 ## Changing the configuration
@@ -227,6 +266,9 @@ $ docker kill -s HUP gpudogd       # Docker
     `max_held_per_uid`, `max_queued_per_uid`, and `max_hold_ms`,
     `idle_stop_ms` and `idle_utilization_percent` (for later grants only). The log shows what changed,
     for example `configuration reloaded: max_held_per_uid 8 -> 4`.
+*   A changed `allocation_order` applies to the next grant, and is logged
+    by name only: `configuration reloaded: allocation_order`. GPUs already
+    held stay with their jobs.
 *   A changed `devices` takes effect at once too, as
     `configuration reloaded: devices`, with one log line per GPU added
     (`now managing GPU-...`) or removed (`no longer managing GPU-...`) and the

@@ -248,6 +248,9 @@ pub struct Scheduler {
     /// Daemon GPU number → slot: the slots not unmanaged, in slot order.
     /// Recomputed only by [`Scheduler::set_managed`].
     shown: Vec<Slot>,
+    /// Every slot once, in the order a count request takes free ones.
+    /// Slot order unless [`Scheduler::set_allocation_order`] changed it.
+    allocation_order: Vec<Slot>,
     allocation_paused: bool,
     held: HashMap<RequestId, Holder>,
     /// Arrival order. The service order is [`Scheduler::walk_order`].
@@ -274,6 +277,7 @@ impl Scheduler {
             states: vec![SlotState::Managed; count],
             uuids: inventory.devices().iter().map(|d| d.uuid.clone()).collect(),
             shown: (0u32..).take(count).map(Slot).collect(),
+            allocation_order: (0u32..).take(count).map(Slot).collect(),
             allocation_paused: false,
             held: HashMap::new(),
             queue: Vec::new(),
@@ -287,6 +291,31 @@ impl Scheduler {
 
     pub fn limits(&self) -> SchedulerLimits {
         self.limits
+    }
+
+    /// Makes count requests take free slots from `preferred` first, in that
+    /// order, then the rest in slot order, for `allocation_order`.
+    ///
+    /// Only the choice among free slots changes: a request is never kept
+    /// waiting for a preferred slot, and nothing held or queued is touched.
+    /// Slots out of range and repeats are ignored.
+    pub fn set_allocation_order(&mut self, preferred: &[Slot]) {
+        let count = self.states.len();
+        let mut placed = vec![false; count];
+        let mut order = Vec::with_capacity(count);
+        for &slot in preferred.iter().chain(&self.slots().collect::<Vec<_>>()) {
+            if let Some(seen) = placed.get_mut(slot.at()) {
+                if !std::mem::replace(seen, true) {
+                    order.push(slot);
+                }
+            }
+        }
+        self.allocation_order = order;
+    }
+
+    /// The order count requests take free slots in.
+    pub fn allocation_order(&self) -> &[Slot] {
+        &self.allocation_order
     }
 
     /// Replaces the per-uid caps, for a configuration reload.
@@ -471,11 +500,14 @@ impl Scheduler {
                 .all(|&slot| is_free(slot))
                 .then(|| request.gpus.clone()),
             GpuSelection::Count => {
-                // Lowest free slots first, which are also the lowest daemon
-                // GPU numbers, so allocation is deterministic and a machine
-                // fills up predictably.
+                // Free slots in `allocation_order` (by default the lowest
+                // daemon GPU numbers first), so allocation is deterministic
+                // and a machine fills up predictably. The grant keeps this
+                // order, so the first preferred GPU becomes the job's CUDA 0.
                 let chosen: Vec<Slot> = self
-                    .slots()
+                    .allocation_order
+                    .iter()
+                    .copied()
                     .filter(|&slot| {
                         request
                             .candidates

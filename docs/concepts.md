@@ -67,7 +67,9 @@ GPUDog never falls back to all GPUs.
     give must be visible to you, and the daemon must manage it.
 *   With `-n` or no option, the daemon picks from the GPUs visible to you that
     it manages; visible GPUs it does not manage are skipped. If too few remain,
-    the request fails at once instead of waiting.
+    the request fails at once instead of waiting. Among free GPUs, it takes
+    the lowest daemon GPU numbers first, unless the administrator set a
+    different order.
 
 `CUDA_DEVICE_ORDER` and `CUDA_VISIBLE_DEVICES` are always replaced for your
 process, so you cannot widen a reservation by setting them.

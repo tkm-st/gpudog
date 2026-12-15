@@ -41,7 +41,7 @@ devices = [
 *   A reload applies a changed list, within the GPUs the daemon found at
     startup; see
     [Changing the configuration](../administration/configuration.md#changing-the-configuration).
-*   Unlike other keys, an invalid `devices` value stops startup instead of
+*   Unlike most keys, an invalid `devices` value stops startup instead of
     being ignored: falling back to "every GPU" would hand out GPUs the
     administrator meant to keep out. That covers a value that is not an array
     of strings, an empty array, an entry that is not a `GPU-<uuid>`
@@ -57,8 +57,9 @@ The explicit `--num-gpus` testing override bypasses CUDA/NVML/MIG discovery.
 Command-line options override the file, and the file overrides the defaults.
 
 *   An unknown key, or a key with the wrong type, is logged as a warning and
-    ignored (except `devices`, see above). A config written for a newer version still starts an older
-    daemon.
+    ignored, except `devices` (see above) and `allocation_order`, whose
+    invalid values stop startup. A config written for a newer version still
+    starts an older daemon.
 *   A file that does not parse, or a value that cannot be honoured, stops the
     daemon from starting. It never applies only part of a configuration.
 *   `SIGHUP` reloads the file. A reload refuses, instead of ignoring, a key

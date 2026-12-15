@@ -148,8 +148,8 @@ could not find them offline, download them first with
 `cargo fetch --locked --target x86_64-unknown-linux-gnu`.
 
 `/etc/gpudog/config.toml` lists every setting, commented out, with its
-default (`devices` shows an example), so the daemon starts with the defaults
-until you edit it (see [Configuration](administration/configuration.md)). It
+default (`devices` and `allocation_order` show examples), so the daemon
+starts with the defaults until you edit it (see [Configuration](administration/configuration.md)). It
 is a configuration file of the package:
 
 *   An upgrade keeps your edits, but may ask about them first (see below).

@@ -558,13 +558,73 @@ fn a_malformed_devices_list_is_fatal_never_a_fallback_to_every_gpu() {
 }
 
 #[test]
+fn allocation_order_is_empty_unless_the_file_names_it() {
+    assert!(loaded("").service.allocation_order.is_empty());
+    assert!(loaded("allocation_order = []\n")
+        .service
+        .allocation_order
+        .is_empty());
+    assert_eq!(
+        loaded("allocation_order = [\"GPU-bbb\", \"GPU-aaa\"]\n")
+            .service
+            .allocation_order,
+        ["GPU-bbb", "GPU-aaa"]
+    );
+}
+
+#[test]
+fn a_gpu_list_longer_than_any_machine_is_fatal() {
+    for key in ["devices", "allocation_order"] {
+        let list = |count: u32| {
+            let entries: Vec<String> = (0..count).map(|i| format!("\"GPU-{i}\"")).collect();
+            format!("{key} = [{}]\n", entries.join(", "))
+        };
+        loaded(&list(MAX_GPU_COUNT));
+        let error = DaemonConfig::default()
+            .apply_text(&list(MAX_GPU_COUNT + 1), "<config>")
+            .unwrap_err();
+        assert_eq!(
+            error.0,
+            format!("<config>: {key} lists more than 1024 GPUs")
+        );
+    }
+}
+
+#[test]
+fn a_malformed_allocation_order_is_fatal() {
+    for (text, expected) in [
+        (
+            "allocation_order = \"GPU-aaa\"\n",
+            "allocation_order must be an array of \"GPU-<uuid>\" strings",
+        ),
+        (
+            "allocation_order = [0]\n",
+            "allocation_order must be an array of \"GPU-<uuid>\" strings",
+        ),
+        (
+            "allocation_order = [\"1\"]\n",
+            "allocation_order entry '1' is not a GPU UUID such as \"GPU-8f6a...\" (see nvidia-smi -L)",
+        ),
+        (
+            "allocation_order = [\"GPU-aaa\", \"GPU-AAA\"]\n",
+            "allocation_order lists GPU-AAA more than once",
+        ),
+    ] {
+        let mut config = DaemonConfig::default();
+        let error = config.apply_text(text, "<config>").unwrap_err();
+        assert_eq!(error.0, format!("<config>: {expected}"), "{text}");
+        assert_eq!(config, DaemonConfig::default(), "{text}");
+    }
+}
+
+#[test]
 fn a_reload_reports_changed_limits_and_keys_that_need_a_restart() {
     let old = DaemonConfig::default();
     assert!(old.limit_changes(&old).is_empty());
     assert!(old.restart_required_changes(&old).is_empty());
 
     let new = loaded(
-        "max_held_per_uid = 2\nmax_hold_ms = 60000\nidle_stop_ms = 600000\nidle_utilization_percent = 5\nhandshake_timeout_ms = 500\nsocket_mode = \"0600\"\nsocket_path = \"/run/other.sock\"\n",
+        "allocation_order = [\"GPU-aaa\"]\nmax_held_per_uid = 2\nmax_hold_ms = 60000\nidle_stop_ms = 600000\nidle_utilization_percent = 5\nhandshake_timeout_ms = 500\nsocket_mode = \"0600\"\nsocket_path = \"/run/other.sock\"\n",
     );
     assert_eq!(
         old.limit_changes(&new),
@@ -573,7 +633,8 @@ fn a_reload_reports_changed_limits_and_keys_that_need_a_restart() {
             "max_held_per_uid 8 -> 2",
             "max_hold_ms 0 -> 60000",
             "idle_stop_ms 0 -> 600000",
-            "idle_utilization_percent 0 -> 5"
+            "idle_utilization_percent 0 -> 5",
+            "allocation_order",
         ]
     );
     assert_eq!(
@@ -615,6 +676,11 @@ fn the_packaged_template_changes_nothing_and_its_commented_values_are_the_defaul
     }
     // `devices` has no default to show; its example must still be valid.
     assert_eq!(config.devices.take().map(|devices| devices.len()), Some(1));
+    // Nor does `allocation_order`.
+    assert_eq!(
+        std::mem::take(&mut config.service.allocation_order).len(),
+        2
+    );
     assert_eq!(config, DaemonConfig::default());
 }
 

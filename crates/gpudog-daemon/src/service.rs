@@ -194,6 +194,10 @@ pub struct ServiceConfig {
     /// Highest utilization, in percent, at which a job's GPU processes still
     /// count as idle.
     pub idle_utilization_percent: u32,
+    /// `allocation_order`: the UUIDs count requests take first, in this
+    /// order, when free. Empty means daemon GPU number order. UUIDs not in
+    /// the startup inventory are ignored with a warning.
+    pub allocation_order: Vec<String>,
 }
 
 impl Default for ServiceConfig {
@@ -210,6 +214,7 @@ impl Default for ServiceConfig {
             max_hold_ms: 0,
             idle_stop_ms: 0,
             idle_utilization_percent: 0,
+            allocation_order: Vec::new(),
         }
     }
 }
@@ -886,6 +891,32 @@ fn managed_flags(
         .collect())
 }
 
+/// The slots `allocation_order` names, in its order, and the UUIDs in it
+/// that `inventory` does not have.
+fn preferred_slots<'a>(
+    inventory: &dyn GpuInventory,
+    order: &'a [String],
+) -> (Vec<Slot>, Vec<&'a str>) {
+    let all = inventory.devices();
+    let mut slots = Vec::new();
+    let mut unknown = Vec::new();
+    for uuid in order {
+        match (0u32..)
+            .zip(all)
+            .find(|(_, device)| protocol::same_uuid(&device.uuid, uuid))
+        {
+            Some((index, _)) => slots.push(Slot(index)),
+            None => unknown.push(uuid.as_str()),
+        }
+    }
+    (slots, unknown)
+}
+
+/// The warning for an `allocation_order` UUID that is not a startup GPU.
+fn unknown_preference(uuid: &str) -> String {
+    format!("allocation_order names {uuid}, which was not found when gpudogd started; ignoring it")
+}
+
 impl Service {
     /// Validates the socket directory, binds, chmods, and starts accepting.
     /// Must be called within a tokio runtime.
@@ -936,6 +967,9 @@ impl Service {
         let mut scheduler = Scheduler::new(inventory.as_ref(), config.scheduler_limits);
         // Every slot starts managed, so none is reported as newly added.
         let _ = scheduler.set_managed(&managed);
+        let (preferred, unknown) = preferred_slots(inventory.as_ref(), &config.allocation_order);
+        let unknown: Vec<String> = unknown.into_iter().map(unknown_preference).collect();
+        scheduler.set_allocation_order(&preferred);
         scheduler.set_observed_usage(observing, &[]);
         let path = config.socket_path.clone();
         let directory = socket_directory(&path);
@@ -1033,6 +1067,9 @@ impl Service {
             )));
         }
 
+        for warning in &unknown {
+            service.shared.log(LogLevel::Warning, warning);
+        }
         let device_count = service.shared.lock().scheduler.device_count();
         service.shared.log(
             LogLevel::Access,
@@ -1095,8 +1132,9 @@ impl Service {
         self.shared.lock().config.clone()
     }
 
-    /// Applies a reloaded configuration's limits and `devices` allow-list,
-    /// from the next connection, request or observation on.
+    /// Applies a reloaded configuration's limits, `allocation_order` and
+    /// `devices` allow-list, from the next connection, request or
+    /// observation on.
     ///
     /// Forward only: no connection is closed and no reservation is taken
     /// back. A held device that is no longer listed keeps its holder and is
@@ -1117,11 +1155,15 @@ impl Service {
         config: &ServiceConfig,
         devices: Option<&[String]>,
     ) -> Result<DeviceChanges, ReconfigureError> {
-        let changes = {
+        let (changes, unknown) = {
             let mut guard = self.shared.lock();
             let state = &mut *guard;
             let managed =
                 managed_flags(state.inventory.as_ref(), devices).map_err(ReconfigureError)?;
+            let (preferred, unknown) =
+                preferred_slots(state.inventory.as_ref(), &config.allocation_order);
+            let unknown: Vec<String> = unknown.into_iter().map(unknown_preference).collect();
+            state.scheduler.set_allocation_order(&preferred);
             let before: Vec<Option<SlotState>> = (0u32..)
                 .take(managed.len())
                 .map(|slot| state.scheduler.slot_state(Slot(slot)))
@@ -1169,11 +1211,15 @@ impl Service {
             live.max_hold_ms = config.max_hold_ms;
             live.idle_stop_ms = config.idle_stop_ms;
             live.idle_utilization_percent = config.idle_utilization_percent;
+            live.allocation_order.clone_from(&config.allocation_order);
             state.observation.period = Duration::from_millis(config.watch_unmanaged_ms);
             state.scheduler.set_limits(config.scheduler_limits);
             state.pump(Instant::now());
-            changes
+            (changes, unknown)
         };
+        for warning in &unknown {
+            self.shared.log(LogLevel::Warning, warning);
+        }
         if config.idle_stop_ms > 0 && !self.shared.lock().observation.enabled {
             self.shared.log(LogLevel::Warning, IDLE_STOP_UNOBSERVED);
         }

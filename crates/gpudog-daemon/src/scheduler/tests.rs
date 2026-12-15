@@ -1519,3 +1519,66 @@ fn a_request_with_its_own_gpu_that_others_could_still_meet_keeps_every_usable_gp
     submit_queued(&mut state, by(2000, want(4, 1)), epoch());
     assert!(!state.is_held(Slot(2)));
 }
+
+#[test]
+fn count_requests_take_preferred_slots_first() {
+    let mut state = scheduler(4);
+    state.set_allocation_order(&slots(&[2, 0]));
+    assert_eq!(state.allocation_order(), slots(&[2, 0, 1, 3]));
+    assert_eq!(granted_gpus(&state.submit(&want(1, 1), at(0))), [2]);
+    assert_eq!(granted_gpus(&state.submit(&want(2, 2), at(0))), [0, 1]);
+    assert_eq!(granted_gpus(&state.submit(&want(3, 1), at(0))), [3]);
+    check_no_double_booking(&state);
+}
+
+#[test]
+fn a_busy_or_invisible_preferred_slot_falls_back_without_waiting() {
+    let mut state = scheduler(4);
+    state.set_allocation_order(&slots(&[3, 2]));
+    state.set_observed_usage(false, &[Slot(3)]);
+    assert_eq!(granted_gpus(&state.submit(&want(1, 1), at(0))), [2]);
+    // Slot 3 is busy and slot 2 held: next comes slot order.
+    assert_eq!(granted_gpus(&state.submit(&want(2, 1), at(0))), [0]);
+    let invisible = ReservationRequest {
+        candidates: Some(slots(&[1, 3])),
+        ..want(3, 1)
+    };
+    assert_eq!(granted_gpus(&state.submit(&invisible, at(0))), [1]);
+}
+
+#[test]
+fn allocation_order_ignores_explicit_requests_and_bad_slots() {
+    let mut state = scheduler(3);
+    state.set_allocation_order(&[Slot(2), Slot(2), Slot(7)]);
+    assert_eq!(state.allocation_order(), slots(&[2, 0, 1]));
+    assert_eq!(
+        granted_gpus(&state.submit(&want_exactly(1, &[0]), at(0))),
+        [0]
+    );
+    assert_eq!(granted_gpus(&state.submit(&want(2, 1), at(0))), [2]);
+}
+
+#[test]
+fn a_preferred_slot_is_skipped_while_unmanaged_and_first_once_managed() {
+    let mut state = scheduler(3);
+    state.set_managed(&[true, true, false]);
+    state.set_allocation_order(&slots(&[2, 1]));
+    assert_eq!(granted_gpus(&state.submit(&want(1, 1), at(0))), [1]);
+    // Retiring: kept by its holder, then never granted again.
+    state.set_managed(&[true, false, true]);
+    assert!(state.release(1));
+    assert_eq!(granted_gpus(&state.submit(&want(2, 2), at(1))), [2, 0]);
+}
+
+#[test]
+fn changing_the_allocation_order_keeps_holders_and_waiters() {
+    let mut state = scheduler(2);
+    submit_granted(&mut state, want(1, 1), at(0));
+    submit_queued(&mut state, want(2, 2), at(0));
+    state.set_allocation_order(&slots(&[1]));
+    assert!(state.holds(1));
+    assert!(state.is_queued(2));
+    assert!(state.release(1));
+    let transitions = state.tick(at(1));
+    assert_eq!(granted_gpus(&transitions[0].outcome), [1, 0]);
+}

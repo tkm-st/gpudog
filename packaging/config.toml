@@ -1,9 +1,10 @@
 # gpudogd configuration.
 #
 # Every setting below is commented out and shows its default (`devices`
-# shows an example), so this file changes nothing until you uncomment a
-# line. Every key is described in the Configuration page of the GPUDog
-# administration guide (docs/administration/configuration.md in the source).
+# and `allocation_order` show examples), so this file changes nothing until
+# you uncomment a line. Every key is described in the Configuration page of
+# the GPUDog administration guide (docs/administration/configuration.md in
+# the source).
 #
 # Apply changes with `sudo systemctl reload gpudogd`, then check the journal:
 # a refused file is only logged ("configuration reload failed; ...").
@@ -45,6 +46,12 @@
 # deleting the line again manages every one of them. Example, not a default:
 # replace the UUID with your own.
 # devices = ["GPU-8f6a1c2d-0000-1111-2222-333344445555"]
+
+# GPUs that `gpudog run` without `-g` uses first, in this order, when they
+# are free; the rest follow by daemon GPU number. Default: daemon GPU number
+# order. A UUID gpudogd did not find at startup is ignored with a warning.
+# Example, not a default: replace the UUIDs with your own.
+# allocation_order = ["GPU-8f6a1c2d-0000-1111-2222-333344445555", "GPU-0b7e9d3c-6666-7777-8888-999900001111"]
 
 # The socket. Changes to these three need `sudo systemctl restart gpudogd`,
 # which ends every reservation: restart only when no job holds a GPU.

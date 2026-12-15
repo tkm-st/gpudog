@@ -8,8 +8,8 @@ GPUDog is a Rust Cargo workspace, and this repository is its only
 implementation.
 
 Implemented: `gpudogd`, `gpudog run` (`-n/-g/-t`), `health`, terminal
-`dash`, config loading (SIGHUP reloads the limits and `devices`; socket
-keys need a restart), stderr/journal logging, Debian packaging and the
+`dash`, config loading (SIGHUP reloads the limits, `devices` and
+`allocation_order`; socket keys need a restart), stderr/journal logging, Debian packaging and the
 Docker image. Protocol version is **8**. GPU process observation and
 PID/start-time process-tree classification run in the daemon. `max_hold_ms` sets a
 hold limit that the daemon sends with each grant and `gpudog run` enforces
@@ -17,6 +17,8 @@ on its command's process tree; the daemon only logs an overdue reservation.
 `idle_stop_ms` (with `idle_utilization_percent`) is sent with each grant
 too: when observation finds a holder's GPUs idle that long, the daemon sends
 `IdleStop` once and `gpudog run` stops the command the same way.
+`allocation_order` sets which free GPUs count requests take
+first; it never makes a request wait.
 Observed usage
 blocks new grants independently of labels; failures/staleness pause new
 allocation without stopping jobs or queue deadlines. `watch_unmanaged_ms`

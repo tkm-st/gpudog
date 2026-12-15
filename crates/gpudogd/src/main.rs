@@ -217,8 +217,8 @@ fn describe(device: &GpuDevice, shown: Option<&ShownDevice>) -> String {
 
 /// Applies `config.toml` again, on SIGHUP.
 ///
-/// The limits and `devices` take effect from the next connection, request
-/// or observation (see [`Service::reconfigure`]). Keys that need a restart
+/// The limits, `devices` and `allocation_order` take effect from the next
+/// connection, request or observation (see [`Service::reconfigure`]). Keys that need a restart
 /// are reported and ignored. A file that cannot be used is reported and
 /// changes nothing: the daemon keeps serving with the configuration it has.
 fn reload(cli: &Cli, log: &LogSink, service: &Service, current: &mut DaemonConfig) {

@@ -701,6 +701,77 @@ async fn acquire_count(
     (line.next().await.unwrap().unwrap(), line)
 }
 
+fn granted_uuids(message: &Message) -> Vec<String> {
+    match message {
+        Message::Granted(granted) => granted.uuids.clone(),
+        other => panic!("expected a grant, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn allocation_order_chooses_gpus_and_reloads_on_sighup() {
+    let socket = scratch("order.sock");
+    let config = config_file("allocation_order = [\"GPU-static-2\", \"GPU-static-9\"]\n");
+    let mut daemon = spawn(
+        &[
+            "-c",
+            config.to_str().unwrap(),
+            "-s",
+            socket.to_str().unwrap(),
+            "-n",
+            "3",
+            "--allow-insecure-socket-directory",
+        ],
+        false,
+    );
+    let mut log = LogLines::of(&mut daemon);
+    log.wait_for(
+        "allocation_order names GPU-static-9, which was not found when gpudogd started; ignoring it",
+    );
+    log.wait_for("listening on");
+    let (granted, line) = acquire_count(&socket, 2).await;
+    assert_eq!(granted_uuids(&granted), ["GPU-static-2", "GPU-static-0"]);
+    drop(line);
+
+    rewrite(&config, "allocation_order = [\"GPU-static-1\"]\n");
+    hang_up(&daemon);
+    assert_eq!(
+        log.wait_for("configuration reloaded"),
+        "gpudogd: access: configuration reloaded: allocation_order"
+    );
+    // Retried: the released GPUs may take a moment to come free.
+    let mut uuids = Vec::new();
+    for _ in 0..50 {
+        let (granted, _line) = acquire_count(&socket, 1).await;
+        uuids = granted_uuids(&granted);
+        if uuids == ["GPU-static-1"] {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(uuids, ["GPU-static-1"]);
+
+    // A malformed list is refused and the order in force kept.
+    rewrite(&config, "allocation_order = \"GPU-static-0\"\n");
+    hang_up(&daemon);
+    let refusal = log.wait_for("configuration reload failed");
+    assert!(
+        refusal.contains("allocation_order must be an array of \"GPU-<uuid>\" strings"),
+        "{refusal}"
+    );
+    let (granted, _line) = acquire_count(&socket, 3).await;
+    assert_eq!(
+        granted_uuids(&granted),
+        ["GPU-static-1", "GPU-static-0", "GPU-static-2"]
+    );
+
+    // An unknown GPU is reported at a reload too, which still applies.
+    rewrite(&config, "allocation_order = [\"GPU-static-9\"]\n");
+    hang_up(&daemon);
+    log.wait_for("allocation_order names GPU-static-9");
+    log.wait_for("configuration reloaded: allocation_order");
+}
+
 #[tokio::test]
 async fn sighup_applies_a_changed_devices_list() {
     let socket = scratch("devices.sock");

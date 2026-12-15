@@ -79,7 +79,9 @@ See `notes/device-identity.md` for the exact current behaviour.
 *   Defaults, TOML config, then explicit command-line overrides are merged
     in that order and validated after merging.
 *   Unknown or wrongly typed keys warn; malformed TOML or impossible values
-    stop startup. Invalid `devices` is fatal, never a fallback to all GPUs.
+    stop startup. Invalid `devices` is fatal, never a fallback to all GPUs;
+    a malformed `allocation_order` is fatal too, but its unknown UUIDs only
+    warn.
 *   The config file is opened once, checked on its descriptor, and bounded
     to 1 MiB. FIFOs and unsafe ownership/modes are refused.
 *   Logging uses stderr/journal through a bounded writer queue. The legacy
