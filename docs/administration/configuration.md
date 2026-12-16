@@ -190,15 +190,16 @@ devices = [
     being ignored: falling back to "every GPU" would hand out GPUs the
     administrator meant to keep out. That covers a value that is not an array
     of strings, an empty array, an entry that is not a `GPU-<uuid>`
-    (`MIG-` instances are not supported), and a repeated entry.
+    (`MIG-` instances are not supported), a repeated entry, and more than
+    1024 entries.
 
 ## Choosing which GPUs are used first
 
 When a user asks for a number of GPUs (`gpudog run` with `-n`, or with
-neither `-n` nor `-g`), the daemon by default grants the free GPUs with the lowest
-[daemon GPU numbers](../concepts.md#gpu-numbers). To make some GPUs go first,
-for example the fastest ones, or to keep the GPU with the most memory until
-last, list UUIDs in the order you want them used:
+neither `-n` nor `-g`), the daemon by default grants the free GPUs with the
+lowest [daemon GPU numbers](../concepts.md#gpu-numbers). To make some GPUs go
+first, for example the fastest ones, or to keep the GPU with the most memory
+until last, list UUIDs in the order you want them used:
 
 ```toml
 allocation_order = [
@@ -218,14 +219,24 @@ allocation_order = [
 *   It does not apply to `gpudog run -g`, which asks for particular GPUs,
     and it does not change which waiting request is served next.
 *   A listed GPU that this daemon does not manage (see `devices`) is
-    skipped. A UUID of a GPU that the daemon did not find when it started
-    is skipped with the warning
+    skipped without a warning. It takes its place in the order if a reload
+    adds it to `devices`.
+*   A UUID of a GPU that the daemon did not find when it started is skipped
+    with the warning
     `allocation_order names GPU-..., which was not found when gpudogd started; ignoring it`,
     at startup and at every reload, so a replaced GPU does not stop the
-    daemon.
+    daemon. Check the UUID with `nvidia-smi -L`. A GPU added since `gpudogd`
+    started can be used only after a restart.
 *   As with `devices`, a value that is not an array of `GPU-<uuid>` strings,
-    or that repeats a GPU, stops startup, and a reload with one is refused.
-    An empty array means the default order.
+    repeats a GPU or has more than 1024 entries stops startup, and a reload
+    with one is refused. An empty array means the default order.
+*   The log does not show the order in force: startup says nothing about it,
+    and a reload says only that it changed. To check it, run
+    `gpudog run -- true` as a user who can see every GPU. The
+    `holding gpu(s)` line shows the UUID of the GPU granted, which should be
+    the first one in your list that is free. If the log has
+    `ignoring unknown setting`, the key is misspelt and the default order is
+    used.
 
 ## Precedence
 
@@ -249,7 +260,8 @@ Only options you actually type on the command line override the file.
     a `devices` list with a GPU that does not exist, stops startup. So does
     a `devices` or `allocation_order` that is not a list of `GPU-<uuid>`
     strings, repeats a GPU or has more than 1024 entries. The daemon never
-    runs with only part of a configuration applied.
+    runs with only part of a configuration applied. The exception is a GPU in
+    `allocation_order` that does not exist: it is skipped with a warning.
 
 ## Changing the configuration
 
@@ -266,9 +278,9 @@ $ docker kill -s HUP gpudogd       # Docker
     `max_held_per_uid`, `max_queued_per_uid`, and `max_hold_ms`,
     `idle_stop_ms` and `idle_utilization_percent` (for later grants only). The log shows what changed,
     for example `configuration reloaded: max_held_per_uid 8 -> 4`.
-*   A changed `allocation_order` applies to the next grant, and is logged
-    by name only: `configuration reloaded: allocation_order`. GPUs already
-    held stay with their jobs.
+*   A changed `allocation_order` applies from the next grant on, also for
+    requests already waiting. GPUs already held stay with their jobs. The
+    change is logged by name only: `configuration reloaded: allocation_order`.
 *   A changed `devices` takes effect at once too, as
     `configuration reloaded: devices`, with one log line per GPU added
     (`now managing GPU-...`) or removed (`no longer managing GPU-...`) and the

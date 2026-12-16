@@ -45,7 +45,8 @@ devices = [
     being ignored: falling back to "every GPU" would hand out GPUs the
     administrator meant to keep out. That covers a value that is not an array
     of strings, an empty array, an entry that is not a `GPU-<uuid>`
-    (`MIG-` instances are not supported), and a repeated entry.
+    (`MIG-` instances are not supported), a repeated entry, and more than
+    1024 entries.
 *   `-n, --num-gpus` applies the list too, to its fake `GPU-static-N` UUIDs.
 
 Production enumeration requires CUDA driver and NVML libraries. Visible
@@ -57,8 +58,9 @@ The explicit `--num-gpus` testing override bypasses CUDA/NVML/MIG discovery.
 Command-line options override the file, and the file overrides the defaults.
 
 *   An unknown key, or a key with the wrong type, is logged as a warning and
-    ignored, except `devices` (see above) and `allocation_order`, whose
-    invalid values stop startup. A config written for a newer version still
+    ignored, except `devices` (see above) and
+    [`allocation_order`](../administration/configuration.md#choosing-which-gpus-are-used-first),
+    whose invalid values stop startup. A config written for a newer version still
     starts an older daemon.
 *   A file that does not parse, or a value that cannot be honoured, stops the
     daemon from starting. It never applies only part of a configuration.

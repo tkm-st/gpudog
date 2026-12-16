@@ -739,17 +739,9 @@ async fn allocation_order_chooses_gpus_and_reloads_on_sighup() {
         log.wait_for("configuration reloaded"),
         "gpudogd: access: configuration reloaded: allocation_order"
     );
-    // Retried: the released GPUs may take a moment to come free.
-    let mut uuids = Vec::new();
-    for _ in 0..50 {
-        let (granted, _line) = acquire_count(&socket, 1).await;
-        uuids = granted_uuids(&granted);
-        if uuids == ["GPU-static-1"] {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    }
-    assert_eq!(uuids, ["GPU-static-1"]);
+    let (granted, line) = acquire_count(&socket, 1).await;
+    assert_eq!(granted_uuids(&granted), ["GPU-static-1"]);
+    drop(line);
 
     // A malformed list is refused and the order in force kept.
     rewrite(&config, "allocation_order = \"GPU-static-0\"\n");
@@ -759,7 +751,11 @@ async fn allocation_order_chooses_gpus_and_reloads_on_sighup() {
         refusal.contains("allocation_order must be an array of \"GPU-<uuid>\" strings"),
         "{refusal}"
     );
-    let (granted, _line) = acquire_count(&socket, 3).await;
+    let (mut granted, mut line) = acquire_count(&socket, 3).await;
+    if matches!(granted, Message::Queued(_)) {
+        // The daemon had not yet seen the connection above close.
+        granted = line.next().await.unwrap().unwrap();
+    }
     assert_eq!(
         granted_uuids(&granted),
         ["GPU-static-1", "GPU-static-0", "GPU-static-2"]

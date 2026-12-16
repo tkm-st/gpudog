@@ -10,7 +10,7 @@ $ gpudog run [OPTIONS] [--] COMMAND [ARGS...]
 
 | Option | Description | Default |
 | -- | -- | -- |
-| `-n`, `--num_gpus`, `--num-gpus` | Number of GPUs to reserve. Any free GPUs visible to you are chosen. Cannot be used with `-g`. | `1` |
+| `-n`, `--num_gpus`, `--num-gpus` | Number of GPUs to reserve. Free GPUs visible to you are [chosen for you](../concepts.md#how-your-process-sees-the-gpus). Cannot be used with `-g`. | `1` |
 | `-g`, `--gpus` | Specific GPUs to reserve, separated by commas: CUDA numbers such as `0,2`, or UUIDs such as `GPU-8f6a...`. Cannot be used with `-n`. | none |
 | `-t`, `--timeout` | How long to wait for the GPUs. | wait forever |
 | `-s`, `--socket` | Daemon socket to connect to. | `/run/gpudog/gpudogd.sock` |
@@ -231,6 +231,8 @@ queue move.
 
 The `holding gpu(s)` line shows [daemon GPU numbers](../concepts.md#gpu-numbers),
 as `dash` does, not your CUDA numbers: `-g 1,3` can print `holding gpu(s) 0,2`.
+Without `-g`, they may not be ascending, for example `2,0`, if the
+administrator chose which GPUs are used first.
 The UUIDs in brackets are listed in the same order, so the first UUID belongs
 to the first number. Your command sees these GPUs as its CUDA numbers `0`,
 `1`, and so on, in that order.
