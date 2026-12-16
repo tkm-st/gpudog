@@ -231,8 +231,8 @@ queue move.
 
 The `holding gpu(s)` line shows [daemon GPU numbers](../concepts.md#gpu-numbers),
 as `dash` does, not your CUDA numbers: `-g 1,3` can print `holding gpu(s) 0,2`.
-Without `-g`, they may not be ascending, for example `2,0`, if the
-administrator chose which GPUs are used first.
+Without `-g`, the daemon GPU numbers may not be ascending, for example `2,0`,
+if the administrator chose which GPUs are used first.
 The UUIDs in brackets are listed in the same order, so the first UUID belongs
 to the first number. Your command sees these GPUs as its CUDA numbers `0`,
 `1`, and so on, in that order.

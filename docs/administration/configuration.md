@@ -231,12 +231,12 @@ allocation_order = [
     repeats a GPU or has more than 1024 entries stops startup, and a reload
     with one is refused. An empty array means the default order.
 *   The log does not show the order in force: startup says nothing about it,
-    and a reload says only that it changed. To check it, run
-    `gpudog run -- true` as a user who can see every GPU. The
+    and a reload says only that it changed. To check it while a GPU is free,
+    run `gpudog run -- true` as a user who can see every GPU. The
     `holding gpu(s)` line shows the UUID of the GPU granted, which should be
-    the first one in your list that is free. If the log has
-    `ignoring unknown setting`, the key is misspelt and the default order is
-    used.
+    the first one in your list that is managed and free. If the log has
+    `ignoring unknown setting '...'` with your spelling of the key, it is
+    misspelt and the default order is used.
 
 ## Precedence
 
