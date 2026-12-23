@@ -123,31 +123,25 @@ waiting. Only the daemon shares the host PID namespace. See
 
 ## Docker Compose
 
-`packaging/compose.yaml` provides the daemon and an opt-in client profile.
+`packaging/compose.yaml` provides the `gpudogd` daemon service.
 The `gpus` key needs Docker Compose >= 2.30. Its binds do not create a
-missing host directory, so make sure the socket directory exists at every
-boot, for example with `d /run/gpudog 0755 root root -` in
-`/etc/tmpfiles.d/gpudog.conf` (apply it now with
-`sudo systemd-tmpfiles --create`). Export the paths and caller IDs:
+missing host directory, so make sure `/etc/gpudog` exists and that the
+socket directory exists at every boot, for example with
+`d /run/gpudog 0755 root root -` in `/etc/tmpfiles.d/gpudog.conf` (apply it
+now with `sudo systemd-tmpfiles --create`). `GPUDOG_SOCKET_DIRECTORY`
+(default `/run/gpudog`) and `GPUDOG_CONFIG_DIRECTORY` (default
+`/etc/gpudog`) override those host paths when needed.
 
 ```shell-session
-$ export GPUDOG_UID="$(id -u)"
-$ export GPUDOG_GID="$(id -g)"
-$ export GPUDOG_SOCKET_DIRECTORY=/run/gpudog
-$ export GPUDOG_WORK_DIRECTORY="$PWD"
-$ docker compose -f packaging/compose.yaml --profile client build
-$ docker compose -f packaging/compose.yaml up -d gpudogd
-$ docker compose -f packaging/compose.yaml run --rm client health
-$ docker compose -f packaging/compose.yaml run --rm client run -n 1 -- sh -c 'echo "$CUDA_VISIBLE_DEVICES"'
-$ docker compose -f packaging/compose.yaml run --rm client dash --no-gpu-processes
+$ docker compose -f packaging/compose.yaml up -d
 ```
 
-`depends_on` starts the daemon but is not a socket-health check. If CUDA/NVML
-startup is still in progress, retry `health` before launching a job. The
-example deliberately uses no network ports, Docker socket or anonymous socket
-volume, and shares the host PID namespace only with the daemon (for process
-observation), never with clients. Do not also start the packaged systemd daemon
-on this socket/runtime directory.
+Then run client containers with `docker run` as shown above (or run the
+native `gpudog` binary on the host). The example deliberately uses no
+network ports, Docker socket or anonymous socket volume, and shares the
+host PID namespace only with the daemon (for process observation), never
+with clients. Do not also start the packaged systemd daemon on this
+socket/runtime directory.
 
 ## Regression checks
 

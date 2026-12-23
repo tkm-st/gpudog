@@ -49,6 +49,13 @@ release's section.
     commented out. If you edited the file, the upgrade asks whether to keep
     it; keeping it (`N`) is safe. See
     [Debian package](https://github.com/tkm-st/gpudog/blob/main/docs/installation.md#debian-package).
+*   `packaging/compose.yaml` now runs only the `gpudogd` service (with
+    `restart: unless-stopped`, `/run/gpudog` as the default for
+    `GPUDOG_SOCKET_DIRECTORY`, and a read-only `/etc/gpudog` bind mount
+    overridable via `GPUDOG_CONFIG_DIRECTORY`). The opt-in `client`
+    service and profile have been removed; run client containers with
+    `docker run` (or use the native `gpudog` binary on the host). See
+    [Docker Compose](https://github.com/tkm-st/gpudog/blob/main/docs/user-guide/container-clients.md#docker-compose).
 
 ## [0.0.2] - 2026-12-06
 

@@ -43,6 +43,9 @@ The image's default command is
 `--socket /run/gpudog/gpudogd.sock`. Arguments
 after the image name replace it.
 
+`packaging/compose.yaml` provides the same daemon setup for Docker Compose
+(>= 2.30); see [Docker Compose](../user-guide/container-clients.md#docker-compose).
+
 ## Without Docker
 
 Run the binary as root, for example from a systemd unit:
