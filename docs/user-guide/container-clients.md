@@ -123,25 +123,15 @@ waiting. Only the daemon shares the host PID namespace. See
 
 ## Docker Compose
 
-`packaging/compose.yaml` provides the `gpudogd` daemon service.
-The `gpus` key needs Docker Compose >= 2.30. Its binds do not create a
-missing host directory, so make sure `/etc/gpudog` exists and that the
-socket directory exists at every boot, for example with
-`d /run/gpudog 0755 root root -` in `/etc/tmpfiles.d/gpudog.conf` (apply it
-now with `sudo systemd-tmpfiles --create`). `GPUDOG_SOCKET_DIRECTORY`
-(default `/run/gpudog`) and `GPUDOG_CONFIG_DIRECTORY` (default
-`/etc/gpudog`) override those host paths when needed.
+`packaging/compose.yaml` provides the `gpudogd` daemon service; see
+[Docker Compose](../administration/daemon.md#docker-compose) for host
+prerequisites and how to start, reload or rebuild it.
 
-```shell-session
-$ docker compose -f packaging/compose.yaml up -d
-```
-
-Then run client containers with `docker run` as shown above (or run the
-native `gpudog` binary on the host). The example deliberately uses no
-network ports, Docker socket or anonymous socket volume, and shares the
-host PID namespace only with the daemon (for process observation), never
-with clients. Do not also start the packaged systemd daemon on this
-socket/runtime directory.
+Once the daemon is running, run client containers with `docker run` as
+shown above (or run the native `gpudog` binary on the host). If you
+overrode `GPUDOG_SOCKET_DIRECTORY`, use that host directory as the client
+container's bind `src=` (keeping `dst=/run/gpudog`) or pass
+`--socket <dir>/gpudogd.sock` to native `gpudog` commands.
 
 ## Regression checks
 

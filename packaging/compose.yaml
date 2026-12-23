@@ -1,6 +1,6 @@
 # Run from the GPU host with Docker Compose >= 2.30.
 # Make sure /run/gpudog and /etc/gpudog exist on the host before starting;
-# see docs/administration/daemon.md.
+# see docs/administration/daemon.md#docker-compose.
 services:
   gpudogd:
     build:

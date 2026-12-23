@@ -55,7 +55,7 @@ release's section.
     overridable via `GPUDOG_CONFIG_DIRECTORY`). The opt-in `client`
     service and profile have been removed; run client containers with
     `docker run` (or use the native `gpudog` binary on the host). See
-    [Docker Compose](https://github.com/tkm-st/gpudog/blob/main/docs/user-guide/container-clients.md#docker-compose).
+    [Docker Compose](https://github.com/tkm-st/gpudog/blob/main/docs/administration/daemon.md#docker-compose).
 
 ## [0.0.2] - 2026-12-06
 

@@ -43,8 +43,40 @@ The image's default command is
 `--socket /run/gpudog/gpudogd.sock`. Arguments
 after the image name replace it.
 
-`packaging/compose.yaml` provides the same daemon setup for Docker Compose
-(>= 2.30); see [Docker Compose](../user-guide/container-clients.md#docker-compose).
+### Docker Compose
+
+`packaging/compose.yaml` provides a Docker Compose (>= 2.30) setup for
+`gpudogd` with `network_mode: none` and `restart: unless-stopped`. Unlike
+`docker run -v`, its `type: bind` mounts do not create missing host
+directories, so `/etc/gpudog` is required here rather than optional: make
+sure `/etc/gpudog` exists and that the socket directory exists at every
+boot, for example with `d /run/gpudog 0755 root root -` in
+`/etc/tmpfiles.d/gpudog.conf` (apply it now with
+`sudo systemd-tmpfiles --create`). Set `GPUDOG_SOCKET_DIRECTORY` (default
+`/run/gpudog`) or `GPUDOG_CONFIG_DIRECTORY` (default `/etc/gpudog`) to an
+absolute host path to override them.
+
+```shell-session
+$ docker compose -f packaging/compose.yaml up -d
+```
+
+Because the service tags its image as `gpudogd:local`, pass `--build` when
+rebuilding from an updated checkout (see [Shutdown](#shutdown) for when it
+is safe to restart):
+
+```shell-session
+$ docker compose -f packaging/compose.yaml up -d --build
+```
+
+Compose names the container after the project rather than `gpudogd`, so
+address it through `docker compose` for maintenance, for example
+`docker compose -f packaging/compose.yaml kill -s HUP gpudogd` to reload
+and `docker compose -f packaging/compose.yaml logs gpudogd` to read logs.
+
+The example deliberately uses no network ports, Docker socket or anonymous
+socket volume, and shares the host PID namespace for process observation.
+Do not also start the packaged systemd daemon on this socket/runtime
+directory.
 
 ## Without Docker
 
@@ -116,7 +148,8 @@ on query failures/staleness. Queue timeouts still run. See
 
 ## Reloading the configuration
 
-`SIGHUP` (`systemctl reload gpudogd`, or `docker kill -s HUP gpudogd`) reloads
+`SIGHUP` (`systemctl reload gpudogd`, `docker kill -s HUP gpudogd`, or
+`docker compose -f packaging/compose.yaml kill -s HUP gpudogd`) reloads
 `config.toml` without stopping the daemon. Running jobs are not affected, even
 on a GPU that the reload removes from `devices`, and waiting requests keep
 waiting unless the new per-user GPU cap or `devices` makes them impossible. A `SIGHUP` that arrives in the first moments after the process
