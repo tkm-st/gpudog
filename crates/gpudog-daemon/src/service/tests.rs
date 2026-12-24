@@ -718,7 +718,14 @@ async fn per_user_counts_unwind_after_over_limit_rejections() {
 async fn ends_a_queued_client_that_sends_garbage() {
     // A protocol violation while parked must unwind the session and free the
     // queue slot, exactly like a disconnect.
-    let service = start(1);
+    let (sink, events) = recording_log();
+    let service = Service::start(
+        Arc::new(StaticInventory::with_count(1)),
+        None,
+        test_config(scratch_socket()),
+        sink,
+    )
+    .unwrap();
     let mut holder = Client::ready(&service).await;
     assert!(is_granted(&holder.acquire(want(1)).await));
     let mut noisy = Client::ready(&service).await;
@@ -737,6 +744,9 @@ async fn ends_a_queued_client_that_sends_garbage() {
 
     // Only the patient remains, still waiting for the holder's GPU.
     eventually(|| service.with_scheduler(|s| s.queue_size() == 1)).await;
+    let violations = lines_with(&events, "protocol violation");
+    assert_eq!(violations.len(), 1);
+    assert!(violations[0].starts_with("uid="), "{violations:?}");
     drop(holder);
     assert!(is_granted(&patient.recv().await));
 }

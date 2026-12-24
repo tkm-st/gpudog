@@ -74,13 +74,17 @@ fn utilization(result: Result<Vec<ProcessUtilizationSample>, RawNvmlError>) -> U
             let mut peaks = HashMap::new();
             for sample in &samples {
                 let peak = peaks.entry(sample.pid).or_insert(0);
+                // NVML's NVML_VALUE_NOT_AVAILABLE. A GPU without a video
+                // engine has no work on it; compute or memory without a
+                // figure may be busy, so there it is clamped to 100 below.
+                let video = |percent| if percent == u32::MAX { 0 } else { percent };
                 // Compute, memory, encoder or decoder: a job busy with any
                 // of them is not idle.
                 let busiest = sample
                     .sm_util
                     .max(sample.mem_util)
-                    .max(sample.enc_util)
-                    .max(sample.dec_util);
+                    .max(video(sample.enc_util))
+                    .max(video(sample.dec_util));
                 *peak = busiest.min(100).max(*peak);
             }
             Utilization {

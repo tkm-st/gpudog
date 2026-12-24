@@ -2028,7 +2028,7 @@ async fn handle_acquire(
                     Err(_) => return Ok(()),
                 },
                 // The peer went away while queued; the guard releases.
-                () = peer_watch(shared, line, peer.uid) => return Ok(()),
+                ended = await_peer_close(line) => return ended,
             }
         }
     };
@@ -2206,19 +2206,6 @@ async fn await_peer_close(line: &mut Line) -> Result<(), SessionError> {
         }
     }
     Ok(())
-}
-
-/// [`await_peer_close`] for a queued session: every ending is a normal
-/// return, and garbage is still logged as a protocol violation.
-async fn peer_watch(shared: &Shared, line: &mut Line, uid: u32) {
-    if let Err(SessionError::Protocol(error)) = await_peer_close(line).await {
-        shared.log_noise(
-            Some(uid),
-            Noise::ProtocolViolation,
-            LogLevel::Error,
-            &format!("protocol violation from a queued client: {error}"),
-        );
-    }
 }
 
 /// Who was seen using each busy slot, from the observed process rows.

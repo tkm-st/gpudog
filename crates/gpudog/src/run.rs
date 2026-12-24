@@ -59,9 +59,11 @@ fn child_command(command: &[OsString], visible: &str) -> tokio::process::Command
 /// `/proc/self/status`; bit `n - 1` is signal `n`. Unreadable means none:
 /// then all four are caught, as before this check existed.
 fn ignored_signals() -> u64 {
-    std::fs::read_to_string("/proc/self/status")
+    // Not `read_to_string`: the name `gpudog` was started by, which is in
+    // there too, need not be UTF-8.
+    std::fs::read("/proc/self/status")
         .ok()
-        .and_then(|status| parse_sig_ign(&status))
+        .and_then(|status| parse_sig_ign(&String::from_utf8_lossy(&status)))
         .unwrap_or(0)
 }
 

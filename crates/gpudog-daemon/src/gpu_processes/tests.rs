@@ -431,6 +431,21 @@ fn utilization_keeps_each_processes_peak_and_the_newest_sample() {
 }
 
 #[test]
+fn a_missing_video_engine_does_not_look_busy() {
+    let missing = ProcessUtilizationSample {
+        enc_util: u32::MAX,
+        dec_util: u32::MAX,
+        ..sample(10, 1, 0)
+    };
+    // Without a figure for compute, the process may be busy.
+    let unknown = sample(11, 1, u32::MAX);
+    assert_eq!(
+        utilization(Ok(vec![missing, unknown])).peaks,
+        Some(HashMap::from([(10, 0), (11, 100)]))
+    );
+}
+
+#[test]
 fn no_samples_mean_every_process_was_at_zero() {
     for result in [Ok(vec![]), Err(RawNvmlError::NotFound)] {
         let usage = utilization(result);

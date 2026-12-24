@@ -587,6 +587,19 @@ async fn health_reports_a_responding_daemon() {
 }
 
 #[tokio::test]
+async fn health_succeeds_even_if_nobody_reads_its_output() {
+    let service = start(1);
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let mut command = gpudog(&["health", "-s", service.socket_path().to_str().unwrap()]);
+    command.stdout(writer).stderr(Stdio::piped());
+    // Not `output()`, which would replace stdout.
+    let result = command.spawn().unwrap().wait_with_output().await.unwrap();
+    assert_eq!(String::from_utf8(result.stderr).unwrap(), "");
+    assert_eq!(result.status.code(), Some(0));
+}
+
+#[tokio::test]
 async fn a_missing_daemon_is_explained() {
     let socket = scratch_socket();
     let outcome = output(gpudog(&["health", "-s", socket.to_str().unwrap()])).await;
@@ -964,6 +977,28 @@ async fn the_hold_limit_also_stops_what_a_wrapper_started() {
     eventually(|| !is_running(sleeper)).await;
     eventually(|| service.with_scheduler(Scheduler::free_device_count) == 1).await;
     std::fs::remove_file(&pid_file).unwrap();
+}
+
+#[tokio::test]
+async fn the_hold_limit_stops_children_of_a_command_whose_name_is_not_utf8() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    if runner_ignores(Signal::SIGTERM) {
+        return;
+    }
+    let service = start_holding_for(300);
+    let directory = scratch_socket().with_extension("names");
+    std::fs::create_dir(&directory).unwrap();
+    let shell = directory.join(OsStr::from_bytes(b"caf\xe9"));
+    std::os::unix::fs::symlink("/bin/sh", &shell).unwrap();
+    let mut command = run_on(&service, &[], &[]);
+    command.arg(&shell).args(["-c", "sleep 30 & wait"]);
+    let started = std::time::Instant::now();
+    let result = output(command).await;
+    // A surviving `sleep 30` would hold the pipes for 30 s.
+    assert!(started.elapsed() < Duration::from_secs(10));
+    assert_eq!(result.code, Some(143), "{}", result.stderr);
+    std::fs::remove_dir_all(&directory).unwrap();
 }
 
 #[tokio::test]
