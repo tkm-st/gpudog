@@ -179,10 +179,10 @@ NVML or `/proc`; full rows work even in a private client PID namespace.
 
 `free` excludes the union of reserved and observed-busy GPUs, without double
 counting. Before the first success, or on stale/failed/truncated observations,
-the view shows `unknown free`. A sample is fresh for one observation
-interval, and the next query starts only after that interval, so `dash`
-also shows `unknown free` with a grant-paused note while a query is running,
-on a healthy daemon too. It clears when the query finishes. The
+the view shows `unknown free`. New grants are also paused while a query is
+running, after each observation interval and right after a configuration
+reload, so `dash` then shows `unknown free` with a grant-paused note, on a
+healthy daemon too. It clears when the query finishes. The
 `GPU observation ...; new grants paused` line and the last sample age
 explain availability. When there are too many entries for one status message,
 `dash` shows incomplete tables and `unknown free`. Which GPUs are busy is
