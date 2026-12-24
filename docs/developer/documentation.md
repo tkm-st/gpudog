@@ -86,8 +86,9 @@ Text and code blocks.
     number** for client device numbers and **daemon GPU number** for the
     daemon's numbering.
 *   Give every code block a language. Use `shell-session` for commands with a
-    `$` prompt and `text` for program output. The copy button of a
-    `shell-session` block leaves out the prompt and the output.
+    `$` prompt and any output they show, and `text` for output on its own.
+    The copy button of a `shell-session` block leaves out the prompt and the
+    output.
 
 ## Review
 
