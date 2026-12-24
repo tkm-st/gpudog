@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::io::Read;
 use std::path::PathBuf;
 use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use nvml_wrapper::enums::device::UsedGpuMemory;
 use nvml_wrapper::error::NvmlError as RawNvmlError;
@@ -61,6 +62,15 @@ pub struct NvmlProcessSource {
 struct Utilization {
     peaks: Option<HashMap<u32, u32>>,
     newest: Option<u64>,
+}
+
+/// The timestamp to ask for newer samples than, given the newest one read.
+/// NVML stamps them with the system clock (microseconds). If that was set
+/// back, new samples look older than `last`: NVML would leave them out, and
+/// a busy process would count as idle. `None` then asks for all it still has.
+fn samples_since(last: Option<u64>, now: SystemTime) -> Option<u64> {
+    let now = now.duration_since(UNIX_EPOCH).map_or(0, |t| t.as_micros());
+    last.filter(|&last| u128::from(last) <= now)
 }
 
 /// Reads one `nvmlDeviceGetProcessUtilization` result. NVML lists only
@@ -194,11 +204,12 @@ impl NvmlProcessSource {
                     )))
                 }
             };
-            let since = self
+            let last = self
                 .last_sample
                 .lock()
                 .ok()
                 .and_then(|last| last.get(&uuid).copied());
+            let since = samples_since(last, SystemTime::now());
             let usage = utilization(
                 device.process_utilization_stats(since),
                 || {

@@ -457,6 +457,15 @@ fn a_missing_figure_is_idle_only_for_a_video_engine_the_gpu_lacks() {
 }
 
 #[test]
+fn a_clock_set_back_does_not_hide_new_samples() {
+    let now = UNIX_EPOCH + std::time::Duration::from_micros(5_000_000);
+    assert_eq!(samples_since(None, now), None);
+    assert_eq!(samples_since(Some(4_000_000), now), Some(4_000_000));
+    // NVML would answer that nothing is newer, which counts as 0%.
+    assert_eq!(samples_since(Some(6_000_000), now), None);
+}
+
+#[test]
 fn no_samples_mean_every_process_was_at_zero() {
     for result in [Ok(vec![]), Err(RawNvmlError::NotFound)] {
         let usage = utilization(result, || false, || false);
