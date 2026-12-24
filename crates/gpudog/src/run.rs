@@ -223,6 +223,12 @@ pub(crate) async fn run(socket: &Path, command: &[OsString], options: RunOptions
     let [terminate, interrupt, quit, hangup] = &mut streams[..] else {
         unreachable!("four entries were pushed")
     };
+    // While SIGCHLD is ignored, as some parents leave it, the kernel discards
+    // an exiting child's status. Handling it is the only way to keep the
+    // status, so unlike the signals above it is not passed on as ignored.
+    if let Err(error) = signal(SignalKind::child()) {
+        return complain(format!("cannot handle SIGCHLD: {error}"));
+    }
     let mut child = match child_command(command, &visible).spawn() {
         Ok(child) => child,
         Err(error) => {

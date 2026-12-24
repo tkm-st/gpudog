@@ -10,14 +10,16 @@ mod run;
 
 use std::process::ExitCode;
 
-use clap::Parser;
 use gpudog_client::cli_options::RunOptions;
 
-use cli::{Cli, Command};
+use cli::Command;
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
-    match Cli::parse().command {
+    match cli::parse(std::env::args_os().collect())
+        .unwrap_or_else(|error| error.exit())
+        .command
+    {
         Command::Run {
             socket,
             gpus,

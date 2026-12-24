@@ -26,6 +26,10 @@ There is no priority option: the daemon orders the queue itself (see
 so it starts the command, like any other word that is not an option: the
 request waits for its GPUs as usual, and only then fails to run `-p`.
 
+The value of a short option must be a separate word: `-n 2`, not `-n2`,
+which is refused before connecting, with exit status `2`. After `--`, any
+word is the command.
+
 `-g` rules:
 
 *   Each entry is either a CUDA number between `0` and `1023`, or a full

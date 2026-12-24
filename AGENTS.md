@@ -126,7 +126,8 @@ deploy the EOL Debian 10 build/test stages.
     `SessionGuard::drop` releases reservations even on task cancellation.
 *   After spawn, `gpudog run` waits for the command through SIGINT, SIGQUIT
     and SIGHUP, re-raises a child's SIGINT death, and never catches a signal
-    ignored on entry (`SigIgn`), so the command inherits SIG_IGN.
+    ignored on entry (`SigIgn`), so the command inherits SIG_IGN. SIGCHLD is
+    the exception: ignored, it would lose the command's exit status.
 *   Never hold the service's `Mutex` across `.await`. Register queued
     `oneshot` waiters under the same lock as scheduler submission.
 *   Reloadable limits live in `State.config` under that mutex; read them

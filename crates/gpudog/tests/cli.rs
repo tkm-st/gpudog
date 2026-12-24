@@ -354,6 +354,29 @@ async fn terminal_signals_wait_for_the_command_and_return_its_status() {
     }
 }
 
+/// `shell -c script` in the environment [`gpudog`] sets, for a script that
+/// changes signal dispositions before it runs `gpudog`.
+fn from_shell(shell: &str, script: &str) -> Command {
+    let mut command = Command::new(shell);
+    command
+        .arg("-c")
+        .arg(script)
+        .kill_on_drop(true)
+        .env("LD_LIBRARY_PATH", support::driver_directory())
+        .env_remove("CUDA_VISIBLE_DEVICES")
+        .env("CUDA_DEVICE_ORDER", "PCI_BUS_ID");
+    command
+}
+
+/// The mask in the `SigIgn:` line a command printed from /proc/self/status.
+fn sig_ign(stdout: &str) -> u64 {
+    stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("SigIgn:"))
+        .map(|mask| u64::from_str_radix(mask.trim(), 16).unwrap())
+        .expect("the command printed its SigIgn mask")
+}
+
 #[tokio::test]
 async fn signals_ignored_on_entry_stay_ignored_for_the_command() {
     // `nohup gpudog run ...` must still protect the command from SIGHUP:
@@ -364,25 +387,33 @@ async fn signals_ignored_on_entry_stay_ignored_for_the_command() {
         sh_quote(env!("CARGO_BIN_EXE_gpudog")),
         sh_quote(service.socket_path())
     );
-    // The environment `gpudog()` sets, but started through sh to ignore first.
-    let mut command = Command::new("sh");
-    command
-        .arg("-c")
-        .arg(&script)
-        .kill_on_drop(true)
-        .env("LD_LIBRARY_PATH", support::driver_directory())
-        .env_remove("CUDA_VISIBLE_DEVICES")
-        .env("CUDA_DEVICE_ORDER", "PCI_BUS_ID");
-    let outcome = output(command).await;
+    let outcome = output(from_shell("sh", &script)).await;
     assert_eq!(outcome.code, Some(0), "{}", outcome.stderr);
-    let mask = outcome
+    // Bits 0, 1, 2: SIGHUP, SIGINT, SIGQUIT.
+    assert_eq!(sig_ign(&outcome.stdout) & 0x7, 0x7, "{}", outcome.stdout);
+}
+
+#[tokio::test]
+async fn the_commands_status_survives_an_ignored_sigchld() {
+    // With SIGCHLD ignored the kernel reaps children itself, status and all.
+    let service = start(1);
+    let print_mask = "grep SigIgn /proc/self/status";
+    // bash: dash silently does not ignore SIGCHLD.
+    let script = format!(
+        "trap '' CHLD; {print_mask}; exec {} run -s {} -- sh -c '{print_mask}; exit 7'",
+        sh_quote(env!("CARGO_BIN_EXE_gpudog")),
+        sh_quote(service.socket_path())
+    );
+    let outcome = output(from_shell("bash", &script)).await;
+    assert_eq!(outcome.code, Some(7), "{}", outcome.stderr);
+    // The price: the command does not start with SIGCHLD ignored.
+    let sigchld = 1 << (Signal::SIGCHLD as i32 - 1);
+    let ignored: Vec<bool> = outcome
         .stdout
         .lines()
-        .find_map(|line| line.strip_prefix("SigIgn:"))
-        .map(|mask| u64::from_str_radix(mask.trim(), 16).unwrap())
-        .expect("the command printed its SigIgn mask");
-    // Bits 0, 1, 2: SIGHUP, SIGINT, SIGQUIT.
-    assert_eq!(mask & 0x7, 0x7, "{}", outcome.stdout);
+        .map(|line| sig_ign(line) & sigchld != 0)
+        .collect();
+    assert_eq!(ignored, [true, false], "{}", outcome.stdout);
 }
 
 #[tokio::test]
@@ -525,6 +556,29 @@ async fn a_bad_option_is_refused_before_connecting() {
     assert_eq!(
         outcome.stderr,
         "gpudog: --timeout must be greater than zero; omit --timeout to wait indefinitely\n"
+    );
+}
+
+#[tokio::test]
+async fn an_attached_option_value_is_refused_before_connecting() {
+    // No daemon at this path: the usage error must come first.
+    let socket = scratch_socket();
+    let outcome = output(gpudog(&[
+        "run",
+        "-s",
+        socket.to_str().unwrap(),
+        "-t150ms",
+        "--",
+        "true",
+    ]))
+    .await;
+    assert_eq!(outcome.code, Some(2));
+    assert!(
+        outcome
+            .stderr
+            .starts_with("error: write '-t 150ms', not '-t150ms' (to run"),
+        "{}",
+        outcome.stderr
     );
 }
 
@@ -1218,5 +1272,85 @@ async fn the_hold_and_idle_limits_stop_the_command_only_once() {
         1,
         "{}",
         result.stderr
+    );
+}
+
+/// Runs a command that writes a marker, waits for the daemon to be gone and
+/// then does `rest`, under a daemon that dies once the marker exists. The
+/// daemon has a runtime of its own: shutting that down closes the granted
+/// connection, as the end of the process would, which `Service::stop` does
+/// not. The idle limit makes `gpudog run` read that connection.
+async fn outlive_the_daemon(max_hold_ms: u64, rest: &str) -> Outcome {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let service = {
+        let _inside = runtime.enter();
+        let config = ServiceConfig {
+            socket_path: scratch_socket(),
+            require_secure_directory: false,
+            max_hold_ms,
+            idle_stop_ms: 60_000,
+            ..ServiceConfig::default()
+        };
+        Service::start(
+            Arc::new(StaticInventory::new(vec![
+                gpudog_daemon::gpu_inventory::GpuDevice {
+                    index: 0,
+                    nvml_index: 0,
+                    uuid: support::uuid(0),
+                    name: "mock device".into(),
+                },
+            ])),
+            None,
+            config,
+            discard_log(),
+        )
+        .unwrap()
+    };
+    let started = scratch_socket().with_extension("started");
+    let gone = started.with_extension("gone");
+    let script = format!(
+        "touch {}; until [ -e {} ]; do sleep 0.01; done; {rest}",
+        sh_quote(&started),
+        sh_quote(&gone)
+    );
+    let running = tokio::spawn(output(run_on(&service, &[], &["sh", "-c", &script])));
+    eventually(|| started.exists()).await;
+    assert_eq!(service.active_connections(), 1);
+    runtime.shutdown_background();
+    eventually(|| service.active_connections() == 0).await;
+    std::fs::write(&gone, "").unwrap();
+    let outcome = running.await.unwrap();
+    std::fs::remove_file(&started).unwrap();
+    std::fs::remove_file(&gone).unwrap();
+    outcome
+}
+
+#[tokio::test]
+async fn a_command_outlives_the_daemon_and_keeps_its_status() {
+    // Long enough for a wrong reaction to the closed connection to show.
+    let outcome = outlive_the_daemon(0, "sleep 0.3; exit 7").await;
+    assert_eq!(outcome.code, Some(7), "{}", outcome.stderr);
+    assert_eq!(
+        outcome.stderr,
+        format!(
+            "gpudog: holding gpu(s) 0 ({}); idle limit 1m\n",
+            support::uuid(0)
+        )
+    );
+}
+
+#[tokio::test]
+async fn the_hold_limit_still_applies_after_the_daemon_is_gone() {
+    if runner_ignores(Signal::SIGTERM) {
+        return;
+    }
+    let started = std::time::Instant::now();
+    let outcome = outlive_the_daemon(2000, "exec sleep 30").await;
+    assert!(started.elapsed() < Duration::from_secs(20));
+    assert_eq!(outcome.code, Some(143), "{}", outcome.stderr);
+    assert!(
+        outcome.stderr.contains("the hold limit of 2s has ended"),
+        "{}",
+        outcome.stderr
     );
 }
