@@ -475,12 +475,12 @@ fn since_after(elapsed: u64, moved: i64) -> Option<u64> {
 
 #[test]
 fn only_a_clock_set_back_makes_all_samples_be_read_again() {
-    for moved in [1000, 990, 3_600_000] {
+    for moved in [1000, 900, 3_600_000] {
         assert_eq!(since_after(1000, moved), Some(0), "{moved}");
     }
-    // Set back by an hour, by less than has passed since, and by almost as
-    // much after a long time without samples.
-    for (elapsed, moved) in [(1000, -3_600_000), (1000, 200), (60_000, 500), (10, -1)] {
+    // Set back by an hour, by just more than the tolerance, by almost as much
+    // as has passed since, and by a little between two quick queries.
+    for (elapsed, moved) in [(1000, -3_600_000), (1000, 899), (60_000, 500), (10, -1)] {
         assert_eq!(since_after(elapsed, moved), None, "{elapsed} {moved}");
     }
 }
