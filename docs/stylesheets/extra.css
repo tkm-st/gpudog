@@ -50,6 +50,11 @@
   background-color: var(--md-default-fg-color--light);
 }
 
+/* The copy button copies commands only, without the prompt and the output. */
+.highlight code[data-md-copying] :is(.gp, .go) {
+  display: none;
+}
+
 /* Home page */
 .gd-hero {
   padding: 2rem 0 1rem;
