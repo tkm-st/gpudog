@@ -28,9 +28,19 @@ The next line of the same kind ends with, for example,
 `(12 similar lines not logged)`; if no later line of that kind comes, the
 count is not logged. The daemon-wide connection limit and connections
 rejected before the user is known are counted for all users together.
-Acquire, grant, release and `denied:` lines are never left out. Only the log is throttled: the client still
-gets its error every time. The line that is logged shows the uid, gid and
+Only the log is throttled: the client still gets its error every time. The line that is logged shows the uid, gid and
 pid of that connection only, not those of the lines left out.
+
+Requests are limited too, because a user can also make requests that are
+denied in a loop. After 50 requests from one user within 10 seconds, that
+user's further requests in those 10 seconds are logged only if they are
+granted GPUs. One that is denied or cancelled leaves no `acquire`, `denied:`
+or `released its reservation` line. The user's next request after that says
+how many were affected, at the end of its first line:
+`(requests not logged before this one: 12)`. A request that is granted GPUs
+always has its `acquire`, `granted` and `released its reservation` lines,
+so a user who is granted free GPUs and releases them in a loop can still
+write many lines.
 
 Two notes on GPU process observation are limited separately, without a
 count: a job with too many processes to follow is logged at most once an
@@ -73,10 +83,11 @@ logged instead, and the GPUs stay reserved until the client closes them; see
 `released its reservation` also ends a request that was cancelled while it
 waited. A request whose `-t` ran out normally ends with the `denied` line
 above, or with `released its reservation` if the client disconnected at the
-same moment. A client that disconnects before or right after the daemon
+same moment. Both are missing for a request over the limit described in
+[Repeated warnings](#repeated-warnings). A client that disconnects before or right after the daemon
 replies is not an error: only the usual acquire, grant, denied or released
-lines appear, with no transport error. If a user waits well past `-t` and neither the
-`denied` nor the `released` line appears, the daemon is probably stuck: restart it when the GPUs are idle.
+lines appear, with no transport error. If a user waits well past `-t` and
+the request has an `acquire` line but neither a `denied` nor a `released` line, the daemon is probably stuck: restart it when the GPUs are idle.
 Outside the journal, each line also starts with `gpudogd: access:` (see
 [Reading logs](#reading-logs)).
 
@@ -94,8 +105,8 @@ action.
 
 Another request warning, `requested unmanaged device GPU-...`, means a
 request named a GPU that this daemon does not manage. The request's
-`denied: GPU-... is not managed by this daemon` line is always logged; the
-warning is limited as described in [Repeated warnings](#repeated-warnings).
+`denied: GPU-... is not managed by this daemon` line is logged as well; both
+are limited as described in [Repeated warnings](#repeated-warnings).
 The user gets the same message; tell them which GPUs to use, for example
 the ones `gpudog dash` lists (see
 [`GPU-... is not managed by this daemon`](../troubleshooting.md#gpu-is-not-managed-by-this-daemon)).

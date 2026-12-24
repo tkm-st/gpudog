@@ -79,12 +79,16 @@ const NOISE_WINDOW: Duration = Duration::from_secs(10);
 /// window per kind, so a client switching uids cannot grow the map.
 const NOISE_MAX_KEYS: usize = 4096;
 
-/// Warnings and errors a client can provoke at will, with a connect loop or
-/// garbage frames. Each kind is logged at most once per [`NOISE_WINDOW`] per
-/// uid, so one user cannot fill the bounded log queue or the journal's rate
-/// limit and push out everyone else's lines. Access lines (acquire, grant,
-/// denial, release) are never throttled: they are the audit trail, and each
-/// needs a real request.
+/// Requests one uid may make per [`NOISE_WINDOW`] before those that get no
+/// GPU are left out of the log.
+const LOGGED_REQUESTS: u64 = 50;
+
+/// Events a client can provoke at will, with a connect loop, garbage frames
+/// or requests that are denied. Each kind is logged at most
+/// [`Noise::burst`] times per [`NOISE_WINDOW`] per uid, so one user cannot
+/// fill the bounded log queue or the journal's rate limit and push out
+/// everyone else's lines. A request that is granted GPUs is always logged,
+/// from its acquire line to its release: that is the audit trail.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Noise {
     ConnectionLimit,
@@ -96,11 +100,23 @@ enum Noise {
     HandshakeTimeout,
     TransportError,
     ProtocolViolation,
+    /// A whole request, not a line: see [`handle_acquire`].
+    Request,
+}
+
+impl Noise {
+    fn burst(self) -> u64 {
+        match self {
+            Self::Request => LOGGED_REQUESTS,
+            _ => 1,
+        }
+    }
 }
 
 #[derive(Debug)]
 struct NoiseWindow {
     opened: Instant,
+    admitted: u64,
     suppressed: u64,
 }
 
@@ -120,8 +136,8 @@ struct LogThrottle {
 }
 
 impl LogThrottle {
-    /// `Some(n)` when a line of this kind may be logged now, where `n` lines
-    /// were suppressed since the last one; `None` when it must be dropped.
+    /// `Some(n)` when an event of this kind may be logged now, where `n` were
+    /// suppressed since the last one; `None` when it must be dropped.
     fn admit(&mut self, uid: Option<u32>, noise: Noise, now: Instant) -> Option<u64> {
         let open =
             |window: &NoiseWindow| now.saturating_duration_since(window.opened) < NOISE_WINDOW;
@@ -133,6 +149,10 @@ impl LogThrottle {
             }
         }
         match self.windows.get_mut(&key) {
+            Some(window) if open(window) && window.admitted < noise.burst() => {
+                window.admitted += 1;
+                Some(0)
+            }
             Some(window) if open(window) => {
                 window.suppressed += 1;
                 None
@@ -141,6 +161,7 @@ impl LogThrottle {
                 let suppressed = window.suppressed;
                 *window = NoiseWindow {
                     opened: now,
+                    admitted: 1,
                     suppressed: 0,
                 };
                 Some(suppressed)
@@ -150,6 +171,7 @@ impl LogThrottle {
                     key,
                     NoiseWindow {
                         opened: now,
+                        admitted: 1,
                         suppressed: 0,
                     },
                 );
@@ -602,14 +624,16 @@ impl Shared {
     /// [`NOISE_WINDOW`] per uid and kind (see [`Noise`]). `uid` is `None`
     /// before the peer is known.
     fn log_noise(&self, uid: Option<u32>, noise: Noise, level: LogLevel, message: &str) {
-        let admitted = self
-            .throttle
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .admit(uid, noise, Instant::now());
-        if let Some(suppressed) = admitted {
+        if let Some(suppressed) = self.admit(uid, noise) {
             self.log(level, &with_suppressed(message, suppressed));
         }
+    }
+
+    fn admit(&self, uid: Option<u32>, noise: Noise) -> Option<u64> {
+        self.throttle
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .admit(uid, noise, Instant::now())
     }
 
     fn pump(&self) {
@@ -626,6 +650,9 @@ struct SessionGuard {
     uid: Option<u32>,
     peer_text: String,
     identity: Option<ProcessIdentity>,
+    /// The request is over [`LOGGED_REQUESTS`] and has not been granted, so
+    /// its end is not logged either.
+    unlogged: bool,
 }
 
 impl Drop for SessionGuard {
@@ -653,7 +680,7 @@ impl Drop for SessionGuard {
             released
         };
         self.shared.rearm.notify_one();
-        if released {
+        if released && !self.unlogged {
             self.shared.log(
                 LogLevel::Access,
                 &format!("{} released its reservation", self.peer_text),
@@ -1058,7 +1085,7 @@ impl Service {
         // bind(2) applies the umask, so the mode has to be set explicitly or
         // every non-root client gets EACCES.
         let mode = socket_mode;
-        if let Err(error) = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)) {
+        if let Err(error) = set_socket_mode(&path, mode) {
             service.stop();
             return Err(StartError(format!(
                 "cannot chmod {}: {}",
@@ -1478,6 +1505,29 @@ fn bind(path: &Path) -> io::Result<UnixListener> {
     UnixListener::from_std(std::os::unix::net::UnixListener::from(fd))
 }
 
+/// Sets the mode of the socket just bound at `path`. Where others can write
+/// to the directory, they can replace the socket first, so nothing but a
+/// socket of ours is changed, never the target of a symlink or another name
+/// (hard link) of an existing socket.
+fn set_socket_mode(path: &Path, mode: u32) -> io::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let flags = nix::fcntl::OFlag::O_PATH | nix::fcntl::OFlag::O_NOFOLLOW;
+    let opened = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(flags.bits())
+        .open(path)?;
+    let info = opened.metadata()?;
+    let euid = nix::unistd::geteuid().as_raw();
+    if !info.file_type().is_socket() || info.uid() != euid || info.nlink() != 1 {
+        return Err(io::Error::other("it was replaced after bind"));
+    }
+    // fchmod(2) refuses an O_PATH descriptor; this names the same inode.
+    std::fs::set_permissions(
+        format!("/proc/self/fd/{}", opened.as_raw_fd()),
+        std::fs::Permissions::from_mode(mode),
+    )
+}
+
 /// The directory holding `socket_path`. A bare file name has an empty
 /// parent, which means the working directory, not a path to stat.
 fn socket_directory(socket_path: &Path) -> &Path {
@@ -1636,6 +1686,7 @@ async fn accept_loop(shared: Arc<Shared>, listener: UnixListener) {
             uid: None,
             peer_text: "uid=? pid=?".to_owned(),
             identity: None,
+            unlogged: false,
         };
         tokio::spawn(serve(stream, guard));
     }
@@ -1835,15 +1886,7 @@ async fn session(
             // connection without ever acquiring anything.
             Message::Status => write_within(timeout, &mut line, snapshot(shared)).await?,
             Message::Acquire(acquire) => {
-                return handle_acquire(
-                    shared,
-                    &mut line,
-                    guard.id,
-                    guard.identity,
-                    &peer,
-                    &acquire,
-                )
-                .await;
+                return handle_acquire(shared, &mut line, guard, &peer, &acquire).await;
             }
             // Anything else here is a client bug or a probe.
             _ => return Err(SessionError::Protocol(ProtocolError::InvalidMessage)),
@@ -1854,11 +1897,19 @@ async fn session(
 async fn handle_acquire(
     shared: &Arc<Shared>,
     line: &mut Line,
-    id: RequestId,
-    identity: Option<ProcessIdentity>,
+    guard: &mut SessionGuard,
     peer: &PeerCredentials,
     request: &Acquire,
 ) -> Result<(), SessionError> {
+    let (id, identity) = (guard.id, guard.identity);
+    // Decided once, so a request is logged from start to end or, unless it
+    // is granted, not at all.
+    let admitted = shared.admit(Some(peer.uid), Noise::Request);
+    guard.unlogged = admitted.is_none();
+    let skipped_note = match admitted {
+        None | Some(0) => String::new(),
+        Some(n) => format!(" (requests not logged before this one: {n})"),
+    };
     let (timeout, observing) = {
         let state = shared.lock();
         (state.config.handshake_timeout, state.observation.enabled)
@@ -1879,12 +1930,15 @@ async fn handle_acquire(
     } = match resolved {
         Ok(resolved) => resolved,
         Err((denial, warning)) => {
-            // The denial is an access line, never throttled; the warning
-            // that explains it is.
-            shared.log(
-                LogLevel::Access,
-                &format!("{peer} denied: {}", String::from_utf8_lossy(&denial.detail)),
-            );
+            if !guard.unlogged {
+                shared.log(
+                    LogLevel::Access,
+                    &format!(
+                        "{peer} denied: {}{skipped_note}",
+                        String::from_utf8_lossy(&denial.detail)
+                    ),
+                );
+            }
             if let Some(warning) = warning {
                 shared.log_noise(
                     Some(peer.uid),
@@ -1917,10 +1971,13 @@ async fn handle_acquire(
     } else {
         format!(" command={command}")
     };
-    shared.log(
-        LogLevel::Access,
-        &format!("{peer} acquire {}{command_note}", describe(request)),
+    let acquire_line = format!(
+        "{peer} acquire {}{command_note}{skipped_note}",
+        describe(request)
     );
+    if !guard.unlogged {
+        shared.log(LogLevel::Access, &acquire_line);
+    }
 
     // Submit and register the waiter under one lock, so no pump can run in
     // between and find nobody to wake.
@@ -1968,7 +2025,9 @@ async fn handle_acquire(
     // client hangs up at once and the write fails.
     match &outcome {
         Reply::Denied { detail, .. } => {
-            shared.log(LogLevel::Access, &format!("{peer} denied: {detail}"));
+            if !guard.unlogged {
+                shared.log(LogLevel::Access, &format!("{peer} denied: {detail}"));
+            }
         }
         Reply::Granted {
             gpus,
@@ -1976,6 +2035,9 @@ async fn handle_acquire(
             hold_limit_ms,
             idle_limit_ms,
         } => {
+            if std::mem::take(&mut guard.unlogged) {
+                shared.log(LogLevel::Access, &acquire_line);
+            }
             let mut limit_note = String::new();
             if *hold_limit_ms > 0 {
                 limit_note.push_str(&format!(" hold_limit_ms={hold_limit_ms}"));

@@ -427,6 +427,35 @@ async fn creates_the_socket_with_the_configured_mode() {
     assert_eq!(mode & 0o777, 0o666);
 }
 
+#[test]
+fn only_a_socket_of_ours_with_one_name_gets_the_socket_mode() {
+    // What someone who can write to the directory may put in its place.
+    let mode_of = |path: &Path| std::fs::metadata(path).unwrap().mode() & 0o777;
+    let socket = scratch_socket();
+    let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    set_socket_mode(&socket, 0o600).unwrap();
+    assert_eq!(mode_of(&socket), 0o600);
+
+    let file = socket.with_extension("file");
+    std::fs::write(&file, "").unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let to_file = socket.with_extension("to-file");
+    std::os::unix::fs::symlink(&file, &to_file).unwrap();
+    let to_socket = socket.with_extension("to-socket");
+    std::os::unix::fs::symlink(&socket, &to_socket).unwrap();
+    for path in [&file, &to_file, &to_socket] {
+        assert!(set_socket_mode(path, 0o666).is_err(), "{}", path.display());
+    }
+    let second_name = socket.with_extension("hard");
+    std::fs::hard_link(&socket, &second_name).unwrap();
+    assert!(set_socket_mode(&second_name, 0o666).is_err());
+    assert_eq!((mode_of(&file), mode_of(&socket)), (0o600, 0o600));
+
+    for path in [&file, &to_file, &to_socket, &second_name, &socket] {
+        std::fs::remove_file(path).unwrap();
+    }
+}
+
 #[tokio::test]
 async fn grants_a_reservation_and_reports_the_devices() {
     let service = start(2);
@@ -1425,6 +1454,93 @@ async fn requests_for_an_unmanaged_device_are_throttled_in_the_log() {
     );
 }
 
+/// Uses up this uid's logged requests, then makes `more` unlogged ones. The
+/// daemon must have one GPU: each request asks for two.
+async fn make_unlogged_requests(service: &Service, more: u64) {
+    for _ in 0..LOGGED_REQUESTS + more {
+        let mut client = Client::ready(service).await;
+        assert_eq!(
+            deny_reason(&client.acquire(want(2)).await),
+            Some(DenyReason::UNSATISFIABLE)
+        );
+    }
+}
+
+fn lines_with(events: &Events, text: &str) -> Vec<String> {
+    events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(_, line)| line.contains(text))
+        .map(|(_, line)| line.clone())
+        .collect()
+}
+
+#[tokio::test]
+async fn requests_beyond_the_burst_are_logged_only_if_granted() {
+    let (sink, events) = recording_log();
+    let service = Service::start(
+        Arc::new(StaticInventory::with_count(1)),
+        None,
+        test_config(scratch_socket()),
+        sink,
+    )
+    .unwrap();
+    make_unlogged_requests(&service, 3).await;
+    // Denied before it even reaches the scheduler: unlogged as well.
+    let mut client = Client::ready(&service).await;
+    client.acquire(by_uuid(&["GPU-elsewhere"])).await;
+    let burst = LOGGED_REQUESTS as usize;
+    assert_eq!(lines_with(&events, " acquire ").len(), burst);
+    assert_eq!(lines_with(&events, " denied: ").len(), burst);
+
+    // One that is granted keeps its whole trail, command included.
+    let mut holder = Client::ready(&service).await;
+    let granted = holder
+        .acquire(Acquire {
+            command: b"train".to_vec(),
+            ..want(1)
+        })
+        .await;
+    assert!(is_granted(&granted));
+    assert_eq!(lines_with(&events, " command=train").len(), 1);
+    assert_eq!(lines_with(&events, " granted gpus=").len(), 1);
+
+    // One that gives up while queued leaves nothing.
+    let mut waiter = Client::ready(&service).await;
+    assert!(is_queued(&waiter.acquire(want(1)).await));
+    drop(waiter);
+    eventually(|| service.active_connections() == 1).await;
+    assert_eq!(lines_with(&events, " acquire ").len(), burst + 1);
+    assert!(lines_with(&events, "released its reservation").is_empty());
+
+    drop(holder);
+    eventually(|| lines_with(&events, "released its reservation").len() == 1).await;
+}
+
+#[tokio::test]
+async fn the_next_logged_request_says_how_many_were_not() {
+    let (sink, events) = recording_log();
+    let service = Service::start(
+        Arc::new(StaticInventory::with_count(1)),
+        None,
+        test_config(scratch_socket()),
+        sink,
+    )
+    .unwrap();
+    make_unlogged_requests(&service, 3).await;
+    for window in service.shared.throttle.lock().unwrap().windows.values_mut() {
+        window.opened -= NOISE_WINDOW;
+    }
+    let mut client = Client::ready(&service).await;
+    client.acquire(want(2)).await;
+    let last = lines_with(&events, " acquire ").pop().unwrap();
+    assert!(
+        last.ends_with(" (requests not logged before this one: 3)"),
+        "{last}"
+    );
+}
+
 #[tokio::test]
 async fn a_grant_to_a_client_that_hangs_up_at_once_is_logged_and_released() {
     let (sink, events) = recording_log();
@@ -2268,6 +2384,54 @@ async fn a_failed_observation_restarts_the_idle_time() {
     within_seconds(5, || idle_ms(&service) == 0).await;
     *source.lock().unwrap() = Ok(vec![]);
     within_seconds(5, || idle_ms(&service) >= 100).await;
+}
+
+/// A holder of GPU 0 found idle, with the next GPU query held at the gate.
+async fn idle_holder_with_a_query_in_flight() -> (Service, Arc<GatedSource>, Client) {
+    let gate = Arc::new(GatedSource::default());
+    gate.allow(u32::MAX);
+    let mut config = test_config(scratch_socket());
+    config.watch_unmanaged_ms = 20;
+    config.idle_stop_ms = 3_600_000;
+    let service = Service::start_with_observer(
+        Arc::new(StaticInventory::with_count(2)),
+        config,
+        discard_log(),
+        gate.clone(),
+        ProcFs::new("/proc"),
+    )
+    .unwrap();
+    let holder = hold_gpu_zero(&service).await;
+    within_seconds(5, || idle_ms(&service) >= 100).await;
+    gate.allow(0);
+    eventually(|| gate.blocked() == 1).await;
+    assert!(idle_ms(&service) >= 100);
+    (service, gate, holder)
+}
+
+#[tokio::test]
+async fn a_late_observation_restarts_the_idle_time() {
+    let (service, gate, _holder) = idle_holder_with_a_query_in_flight().await;
+    let long_ago = Instant::now() - Duration::from_secs(6);
+    service.shared.lock().observation.completed = Some(long_ago);
+    gate.allow(1);
+    eventually(|| service.shared.lock().observation.completed != Some(long_ago)).await;
+    assert_eq!(service.snapshot().observation_error, b"");
+    assert_eq!(idle_ms(&service), 0);
+}
+
+#[tokio::test]
+async fn an_observation_dropped_by_a_reload_restarts_the_idle_time() {
+    let (service, gate, _holder) = idle_holder_with_a_query_in_flight().await;
+    // Another GPU goes, so the holder's own stays managed and observed.
+    service
+        .reconfigure(&service.config(), Some(&uuids(&["GPU-static-0"])))
+        .unwrap();
+    assert!(idle_ms(&service) >= 100);
+    // The query in flight looked at both GPUs: dropped. The next one waits.
+    gate.allow(1);
+    eventually(|| gate.last() == ["GPU-static-0"]).await;
+    assert_eq!(idle_ms(&service), 0);
 }
 
 #[tokio::test]
