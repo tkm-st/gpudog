@@ -102,7 +102,9 @@ fn parse_stat(text: &str) -> Option<Stat> {
 }
 
 fn stat_of(pid: i32) -> Option<Stat> {
-    parse_stat(&std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)
+    // Not `read_to_string`: a command name need not be UTF-8.
+    let stat = std::fs::read(format!("/proc/{pid}/stat")).ok()?;
+    parse_stat(&String::from_utf8_lossy(&stat))
 }
 
 /// Every process this client can see, by pid.

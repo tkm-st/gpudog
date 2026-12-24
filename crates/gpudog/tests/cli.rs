@@ -587,6 +587,19 @@ async fn health_reports_a_responding_daemon() {
 }
 
 #[tokio::test]
+async fn health_succeeds_even_if_nobody_reads_its_output() {
+    let service = start(1);
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let mut command = gpudog(&["health", "-s", service.socket_path().to_str().unwrap()]);
+    command.stdout(writer).stderr(Stdio::piped());
+    // Not `output()`, which would replace stdout.
+    let result = command.spawn().unwrap().wait_with_output().await.unwrap();
+    assert_eq!(String::from_utf8(result.stderr).unwrap(), "");
+    assert_eq!(result.status.code(), Some(0));
+}
+
+#[tokio::test]
 async fn a_missing_daemon_is_explained() {
     let socket = scratch_socket();
     let outcome = output(gpudog(&["health", "-s", socket.to_str().unwrap()])).await;
@@ -967,6 +980,38 @@ async fn the_hold_limit_also_stops_what_a_wrapper_started() {
 }
 
 #[tokio::test]
+async fn the_hold_limit_stops_children_of_a_command_whose_name_is_not_utf8() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    if runner_ignores(Signal::SIGTERM) {
+        return;
+    }
+    // Long enough for the shell to write the pid file first, on a busy runner.
+    let service = start_holding_for(1500);
+    let directory = scratch_socket().with_extension("names");
+    std::fs::create_dir(&directory).unwrap();
+    let shell = directory.join(OsStr::from_bytes(b"caf\xe9"));
+    std::os::unix::fs::symlink("/bin/sh", &shell).unwrap();
+    // The child has such a name too, and starts one that has not.
+    let pid_file = directory.join("pid");
+    let mut command = run_on(&service, &[], &[]);
+    command.arg(&shell).args([
+        "-c",
+        "\"$0\" -c 'sleep 30 & echo $! > \"$0\"; wait' \"$1\" & wait",
+    ]);
+    command.arg(&shell).arg(&pid_file);
+    let started = std::time::Instant::now();
+    let result = output(command).await;
+    // A surviving `sleep 30` would hold the pipes for 30 s.
+    assert!(started.elapsed() < Duration::from_secs(15));
+    assert_eq!(result.code, Some(143), "{}", result.stderr);
+    let sleeper = std::fs::read_to_string(&pid_file).unwrap();
+    let sleeper: i32 = sleeper.trim().parse().unwrap();
+    eventually(|| !is_running(sleeper)).await;
+    std::fs::remove_dir_all(&directory).unwrap();
+}
+
+#[tokio::test]
 async fn a_command_that_ignores_sigterm_is_killed_after_the_grace_period() {
     // Long enough for the shell to install its trap first, on a busy runner.
     let service = start_holding_for(1500);
@@ -1153,7 +1198,7 @@ impl gpudog_daemon::gpu_processes::GpuProcessSource for NoGpuProcesses {
 /// A one-GPU daemon that observes no GPU process, reading the host's
 /// `/proc` so that `gpudog run` is found as the holder, with an idle limit
 /// of `idle_stop_ms`. Returns once the first observation has succeeded, so
-/// a request is granted at once.
+/// a request is granted at once, or waits for an observation in progress.
 async fn start_idle_for(idle_stop_ms: u64) -> Service {
     let config = ServiceConfig {
         socket_path: scratch_socket(),
@@ -1192,7 +1237,7 @@ async fn the_idle_limit_stops_a_command_that_leaves_its_gpus_idle() {
     assert!(started.elapsed() < Duration::from_secs(10));
     assert_eq!(result.code, Some(143), "{}", result.stderr);
     assert!(
-        result.stderr.starts_with(&format!(
+        result.stderr.contains(&format!(
             "gpudog: holding gpu(s) 0 ({}); idle limit 300ms\n",
             support::uuid(0)
         )),
@@ -1216,12 +1261,13 @@ async fn a_command_that_ends_before_its_idle_limit_exits_and_frees_its_gpus() {
     let result = output(run_on(&service, &[], &["true"])).await;
     assert!(started.elapsed() < Duration::from_secs(10));
     assert_eq!(result.code, Some(0), "{}", result.stderr);
-    assert_eq!(
-        result.stderr,
-        format!(
+    assert!(
+        result.stderr.ends_with(&format!(
             "gpudog: holding gpu(s) 0 ({}); idle limit 1m\n",
             support::uuid(0)
-        )
+        )),
+        "{}",
+        result.stderr
     );
     eventually(|| service.with_scheduler(Scheduler::free_device_count) == 1).await;
 }

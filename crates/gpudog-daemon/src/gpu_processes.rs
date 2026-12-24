@@ -67,10 +67,27 @@ struct Utilization {
 /// processes that used the GPU during the period and answers `NotFound`
 /// when none did, so a missing process ran at 0%. Any other error means
 /// the figure is unknown, and the caller falls back to whether a process is
-/// there at all. Values above 100 are clamped: this is driver input.
-fn utilization(result: Result<Vec<ProcessUtilizationSample>, RawNvmlError>) -> Utilization {
+/// there at all. Values above 100 are clamped: this is driver input, and
+/// `u32::MAX` (NVML_VALUE_NOT_AVAILABLE) means that a figure is missing, so
+/// the process may be busy. Only a video engine the GPU does not have, which
+/// `no_encoder` and `no_decoder` tell, is surely not in use.
+fn utilization(
+    result: Result<Vec<ProcessUtilizationSample>, RawNvmlError>,
+    no_encoder: impl FnOnce() -> bool,
+    no_decoder: impl FnOnce() -> bool,
+) -> Utilization {
     match result {
         Ok(samples) => {
+            // Asked only if a figure is missing, and once per observation.
+            let no_encoder = samples.iter().any(|s| s.enc_util == u32::MAX) && no_encoder();
+            let no_decoder = samples.iter().any(|s| s.dec_util == u32::MAX) && no_decoder();
+            let video = |percent, absent| {
+                if absent && percent == u32::MAX {
+                    0
+                } else {
+                    percent
+                }
+            };
             let mut peaks = HashMap::new();
             for sample in &samples {
                 let peak = peaks.entry(sample.pid).or_insert(0);
@@ -79,8 +96,8 @@ fn utilization(result: Result<Vec<ProcessUtilizationSample>, RawNvmlError>) -> U
                 let busiest = sample
                     .sm_util
                     .max(sample.mem_util)
-                    .max(sample.enc_util)
-                    .max(sample.dec_util);
+                    .max(video(sample.enc_util, no_encoder))
+                    .max(video(sample.dec_util, no_decoder));
                 *peak = busiest.min(100).max(*peak);
             }
             Utilization {
@@ -182,7 +199,21 @@ impl NvmlProcessSource {
                 .lock()
                 .ok()
                 .and_then(|last| last.get(&uuid).copied());
-            let usage = utilization(device.process_utilization_stats(since));
+            let usage = utilization(
+                device.process_utilization_stats(since),
+                || {
+                    matches!(
+                        device.encoder_utilization(),
+                        Err(RawNvmlError::NotSupported)
+                    )
+                },
+                || {
+                    matches!(
+                        device.decoder_utilization(),
+                        Err(RawNvmlError::NotSupported)
+                    )
+                },
+            );
             if let (Some(newest), Ok(mut last)) = (usage.newest, self.last_sample.lock()) {
                 last.insert(uuid.clone(), newest);
             }

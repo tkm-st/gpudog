@@ -1,5 +1,6 @@
 //! Daemon liveness check for `gpudog health`.
 
+use std::io::Write;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -12,7 +13,13 @@ pub(crate) async fn health(socket: &Path) -> ExitCode {
     };
     match client.ping().await {
         Ok(()) => {
-            println!("gpudogd is responding on {}", socket.display());
+            // Unlike `println!`, no panic if stdout is closed: the exit
+            // status is the answer.
+            let _ = writeln!(
+                std::io::stdout(),
+                "gpudogd is responding on {}",
+                socket.display()
+            );
             ExitCode::SUCCESS
         }
         Err(error) => complain(error),
