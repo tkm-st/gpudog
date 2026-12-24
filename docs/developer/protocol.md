@@ -186,7 +186,9 @@ client                              daemon
     times. Each `acquire` ends this phase; one connection holds at most one
     reservation.
 *   Each message before the reservation is granted or queued must arrive
-    within `handshake_timeout_ms`, or the daemon closes the connection.
+    within `handshake_timeout_ms`, or the daemon closes the connection. The
+    same limit applies to sending each reply until then, and to sending
+    `denied` later.
 *   Any other message, or a malformed frame, makes the daemon close the
     connection.
 *   Closing the connection, at any point, cancels the request or releases the

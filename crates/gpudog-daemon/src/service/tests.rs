@@ -1201,20 +1201,21 @@ async fn a_client_that_never_reads_the_answer_to_its_request_is_dropped() {
         timeout_ms: 40,
         ..want(1)
     };
-    for (case, pings, request) in [
-        ("denied at once", fit, want(2)),
-        ("queued", fit, want(1)),
-        // The queued reply still fits.
-        ("denied after waiting", fit - 1, expiring),
+    let queued = Message::Queued(Queued { position: 0 });
+    // The answers that still fit, before the one that does not.
+    for (case, pings, request, answers) in [
+        ("denied at once", fit, want(2), vec![]),
+        ("queued", fit, want(1), vec![]),
+        ("denied after waiting", fit - 1, expiring, vec![queued]),
     ] {
-        events.lock().unwrap().clear();
+        let requests = lines_with(&events, " acquire ").len();
         let mut client = Client::ready(&service).await;
         for _ in 0..pings {
             client.send(Message::Ping).await;
         }
         client.send(request).await;
         // Without this, it might have been dropped before its request.
-        eventually(|| lines_with(&events, " acquire ").len() == 1).await;
+        eventually(|| lines_with(&events, " acquire ").len() > requests).await;
         for _ in 0..600 {
             if service.active_connections() == 1 {
                 break;
@@ -1223,7 +1224,13 @@ async fn a_client_that_never_reads_the_answer_to_its_request_is_dropped() {
         }
         assert_eq!(service.active_connections(), 1, "{case}");
         assert_eq!(service.with_scheduler(Scheduler::queue_size), 0, "{case}");
+        let mut received = Vec::new();
+        while let Some(message) = client.recv().await {
+            received.push(message);
+        }
+        assert_eq!(received.split_off(pings), answers, "{case}");
     }
+    assert_eq!(lines_with(&events, "handshake timed out").len(), 1);
 }
 
 #[tokio::test]

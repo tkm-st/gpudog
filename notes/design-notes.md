@@ -58,9 +58,10 @@ relies on a few cargo-deb behaviours that are easy to break.
 *   `snapshot` truncates each device name and UUID to `MAX_STRING_SIZE`
     bytes. `encode` rejects longer strings, so one oversized NVML string
     would otherwise fail the whole `StatusReply`.
-*   Pre-acquire **writes** are bounded by `handshake_timeout` as well as
-    reads, so a client sending `Status` without reading cannot pin a
-    connection slot. The deadline is per message, not per phase, because a
+*   Pre-acquire **writes**, and those of `Queued` and `Denied`, are bounded
+    by `handshake_timeout` as well as reads, so a client sending `Status`
+    without reading cannot pin a connection slot. `Granted` is not: a stalled
+    write must not end a reservation. The deadline is per message, not per phase, because a
     dashboard polls `Status` on one connection indefinitely.
 *   An existing `socket_path` that is not a socket is refused (`exists and
     is not a socket`) rather than deleted.

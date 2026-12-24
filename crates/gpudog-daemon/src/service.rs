@@ -202,9 +202,9 @@ pub struct ServiceConfig {
     pub max_connections: usize,
     /// Upper bound on concurrent connections from one uid.
     pub max_connections_per_uid: usize,
-    /// Deadline for the hello message and for reads while a connection holds
-    /// no reservation. A connection holding or awaiting a reservation parks
-    /// forever by design: that is the lock.
+    /// Deadline for each read and write before the request, and for writing
+    /// a queued or denied reply. A connection holding or awaiting a
+    /// reservation parks forever by design: that is the lock.
     pub handshake_timeout: Duration,
     pub scheduler_limits: SchedulerLimits,
     pub watch_unmanaged_ms: u64,
@@ -741,7 +741,7 @@ async fn read_within(line: &mut Line, timeout: Duration) -> Result<Option<Messag
         .map_err(|_| SessionError::HandshakeTimeout)?
 }
 
-/// [`write`] with a deadline, for the pre-acquire phase.
+/// [`write`] with a deadline, for a session that holds no reservation.
 async fn write_within(
     timeout: Duration,
     line: &mut Line,
@@ -1788,7 +1788,7 @@ async fn session(
     // client that never asks for anything, or never reads its replies, is
     // parked state holding a connection slot.
     // Read once per connection: a reload changes it for later connections
-    // (`handle_acquire` reads it again to bound an immediate denial).
+    // (`handle_acquire` reads it again for its queued and denied replies).
     let timeout = shared.lock().config.handshake_timeout;
     let credentials = credentials_of(&stream);
     let mut line = Framed::new(stream, FrameCodec);

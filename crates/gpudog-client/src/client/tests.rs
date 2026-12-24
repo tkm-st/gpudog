@@ -536,23 +536,22 @@ async fn malformed_grant_frames_release_a_retained_client_connection() {
         frame
     }
 
-    // Each is refused for the reason it is here for, not as truncated.
-    let malformed = [
-        (raw_grant(&[], &[]), ProtocolError::ValueOutOfRange),
+    // Each grant is refused for the reason it is here for, not as truncated.
+    // The pong is well formed, but no answer to a request.
+    let cases = [
+        (raw_grant(&[], &[]), Some(ProtocolError::ValueOutOfRange)),
         (
             raw_grant(&[0, 1], &["GPU-static-0", "GPU-static-0"]),
-            ProtocolError::InvalidMessage,
+            Some(ProtocolError::InvalidMessage),
         ),
         (
             raw_grant(&[0, 1], &["GPU-static-0"]),
-            ProtocolError::InvalidMessage,
+            Some(ProtocolError::InvalidMessage),
         ),
+        (gpudog_core::protocol::encode(&Message::Pong).unwrap(), None),
     ];
-    for (raw, error) in &malformed {
-        assert_eq!(decode_frame(raw).unwrap_err(), *error);
-    }
-    let pong = gpudog_core::protocol::encode(&Message::Pong).unwrap();
-    for raw in malformed.into_iter().map(|(raw, _)| raw).chain([pong]) {
+    for (raw, error) in cases {
+        assert_eq!(decode_frame(&raw).err(), error);
         let path = scratch_socket();
         let listener = tokio::net::UnixListener::bind(&path).unwrap();
         let peer = tokio::spawn(async move {
