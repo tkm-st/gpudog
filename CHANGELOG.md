@@ -74,8 +74,9 @@ release's section.
 *   `gpudog dash` shows `unknown free` whenever it says that new grants are
     paused. Right after a reload, for example, it could show a number.
 *   The daemon drops a client, and logs `handshake timed out`, when a denied
-    or queued reply cannot be sent within `handshake_timeout_ms` because the
-    client left earlier replies unread. Such a client could keep a connection
+    reply, or a queued reply to a request that is still waiting, cannot be
+    sent within `handshake_timeout_ms` because the client left earlier
+    replies unread. Such a client could keep a connection
     slot for as long as it liked.
 *   A video encoder or decoder that a GPU does not have no longer counts as
     100% busy when NVML reports it as not available. That could keep
@@ -89,10 +90,8 @@ release's section.
 *   `gpudog health` exits with `0` when the daemon responds, even if its
     output is closed. It panicked with status `101`.
 *   A client that does not read the daemon's replies can no longer keep its
-    `granted gpus=` line or its
-    `still holds its reservation after its hold limit` line out of the log,
-    or delay an idle stop. If it is granted GPUs before `handshake_timeout_ms`
-    ends for its queued reply, it keeps them.
+    `granted gpus=`, `still holds its reservation after its hold limit` or
+    `idle for` line out of the log.
 
 ## [0.0.2] - 2026-12-06
 

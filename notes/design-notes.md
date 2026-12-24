@@ -34,8 +34,9 @@ relies on a few cargo-deb behaviours that are easy to break.
 
 ### Service
 
-*   `tokio::select!` (biased toward the wakeup) races the grant against peer
-    closure and drops the losing branch however it finished.
+*   `tokio::select!` (biased toward the wakeup) races the outcome against
+    writing `Queued` and peer closure. If those end first, an outcome sent
+    meanwhile is still taken, so that a grant is always logged.
 *   Each queued session gets a `oneshot` registered under the same `Mutex`
     as `scheduler.submit`. A value sent before the receiver is awaited is
     kept, so there is no cancel-before-wait window.
@@ -60,7 +61,8 @@ relies on a few cargo-deb behaviours that are easy to break.
     would otherwise fail the whole `StatusReply`.
 *   Pre-acquire **writes**, and those of `Queued` and `Denied`, are bounded
     by `handshake_timeout` as well as reads, so a client sending `Status`
-    without reading cannot pin a connection slot. `Granted` is not: a stalled
+    without reading cannot pin a connection slot. `Granted` is not, and a
+    grant ends the limit on `Queued`: a stalled
     write must not end a reservation. The deadline is per message, not per phase, because a
     dashboard polls `Status` on one connection indefinitely.
 *   An existing `socket_path` that is not a socket is refused (`exists and

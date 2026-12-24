@@ -2625,15 +2625,19 @@ async fn a_holder_idle_for_its_limit_is_asked_once_to_stop_and_keeps_its_gpus() 
 
 #[tokio::test]
 async fn an_unread_idle_stop_does_not_delay_the_overdue_line() {
-    let (service, _source, events) = idle_service(150, Ok(vec![]));
+    let (service, source, events) = idle_service(150, Ok(vec![]));
     let mut config = service.config();
     config.max_hold_ms = 1000;
     service.reconfigure(&config, None).unwrap();
     let mut holder = hold_gpu_zero(&service).await;
+    // Busy until the socket is full, or the idle stop might still fit.
+    let me = std::process::id();
+    *source.lock().unwrap() = Ok(vec![on_gpu_zero(me, Some(50))]);
     let pings = pongs_that_fit() + 1;
     for _ in 0..pings {
         holder.send(Message::Ping).await;
     }
+    *source.lock().unwrap() = Ok(vec![]);
     let asked = || lines_with(&events, "asked the client to stop its command").len();
     within_seconds(5, || {
         lines_with(&events, "after its hold limit of 1000 ms").len() == 1

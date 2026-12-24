@@ -188,8 +188,9 @@ client                              daemon
     nothing else.
 *   Each message before the reservation is granted or queued must arrive
     within `handshake_timeout_ms`, or the daemon closes the connection. The
-    same limit applies to sending each reply until then, and to sending
-    `denied` later.
+    same limit applies to sending each reply before `acquire`, to
+    sending `denied`, and to sending `queued` until the reservation is
+    granted.
 *   Any other message, or a malformed frame, makes the daemon close the
     connection.
 *   Closing the connection, at any point, cancels the request or releases the

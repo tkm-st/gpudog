@@ -203,8 +203,8 @@ pub struct ServiceConfig {
     pub max_connections: usize,
     /// Upper bound on concurrent connections from one uid.
     pub max_connections_per_uid: usize,
-    /// Deadline for each read and write before the request, and for writing
-    /// a queued or denied reply. A connection holding or awaiting a
+    /// Deadline for each read and write before the request, for writing a
+    /// denied reply, and for writing a queued one until the grant. A connection holding or awaiting a
     /// reservation parks forever by design: that is the lock.
     pub handshake_timeout: Duration,
     pub scheduler_limits: SchedulerLimits,
@@ -2050,13 +2050,16 @@ async fn handle_acquire(
                     // The waiter was removed: the session is unwinding.
                     Err(_) => return Ok(()),
                 },
-                // The peer went away while queued; the guard releases. An
-                // outcome that arrived meanwhile is still logged below.
                 ended = waiting => {
                     wakeup.close();
-                    match wakeup.try_recv() {
-                        Ok(outcome) => (outcome, Some(ended)),
-                        Err(_) => return ended,
+                    match (wakeup.try_recv(), ended) {
+                        // Still connected: an outcome that arrived meanwhile
+                        // counts as if it had come first.
+                        (Ok(outcome), Err(SessionError::HandshakeTimeout)) => (outcome, None),
+                        // The peer is gone or broke the protocol: the guard
+                        // releases, after the outcome is logged below.
+                        (Ok(outcome), ended) => (outcome, Some(ended)),
+                        (Err(_), ended) => return ended,
                     }
                 }
             }
