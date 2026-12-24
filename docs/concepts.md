@@ -108,10 +108,13 @@ When the GPUs you asked for are not free, your request waits in a queue.
         are free.
 *   **Your own requests are served in order.** While one of your requests
     waits, your later requests wait behind it.
-*   **A request held back by your own per-user limit does not hold up other
-    users.** If granting it would put you over the number of GPUs one user
-    may hold (see [Per-user limits](#per-user-limits)), it waits until your
-    other jobs release GPUs, while other users' requests are served.
+*   **A waiting request held back by your own per-user limit does not hold
+    up other users.** If your other jobs were granted GPUs meanwhile and
+    granting this one too would put you over the number of GPUs one user may
+    hold, it waits until they release some, while other users' requests are
+    served. This is only for a request that is already waiting: a new one
+    that would put you over the limit is refused at once, so run it again
+    later (see [Per-user limits](#per-user-limits)).
 *   **Requests that can never succeed are rejected at once.** For example,
     asking for more GPUs than are visible to you or than the machine has, or
     for a CUDA number that does not exist.

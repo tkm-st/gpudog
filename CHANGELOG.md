@@ -40,6 +40,16 @@ release's section.
 
 ### Changed
 
+*   `gpudog run` refuses a value attached to a short option, such as `-t5m`
+    or `-n2`, with exit status `2` and
+    `error: write '-t 5m', not '-t5m' (to run a command of that name, put '--' before it)`.
+    Before, it dropped the option, waited for a GPU and then failed to run a
+    command called `-t5m`.
+*   After 50 requests from one user within 10 seconds, the daemon logs that
+    user's further requests in those 10 seconds only if they are granted
+    GPUs. The next logged request ends with
+    `(requests not logged before this one: N)`. See
+    [Repeated warnings](https://github.com/tkm-st/gpudog/blob/main/docs/administration/logging.md#repeated-warnings).
 *   With `allocation_order` set, a job's GPUs are listed in that order: the
     first is its CUDA number `0`, and `holding gpu(s)`, `gpudog dash` and the
     daemon's log may show daemon GPU numbers such as `2,0`.
@@ -49,6 +59,18 @@ release's section.
     commented out. If you edited the file, the upgrade asks whether to keep
     it; keeping it (`N`) is safe. See
     [Debian package](https://github.com/tkm-st/gpudog/blob/main/docs/installation.md#debian-package).
+
+### Fixed
+
+*   `gpudog run` started with `SIGCHLD` ignored returns the command's exit
+    status, instead of `cannot wait for the child` and status `1`. The
+    command then starts with the default action for `SIGCHLD`.
+*   With `require_secure_directory = false` or
+    `--allow-insecure-socket-directory`, another user who could write to the
+    socket directory could make a daemon run by root set `socket_mode` on
+    any file, through a symlink. The daemon now changes only its own socket,
+    and otherwise refuses to start with
+    `cannot chmod <path>: it was replaced after bind`.
 
 ## [0.0.2] - 2026-12-06
 

@@ -1,7 +1,7 @@
 # Client/daemon IPC and connection-scoped locks
 
 <!-- markdownlint-disable-next-line MD036 -->
-_Last verified: 2026-11-02 against the unmanaged-process working tree_
+_Last verified: 2026-12-24 against protocol v8_
 
 ## Summary
 
@@ -22,13 +22,15 @@ host clients                    daemon container
 Clients run on the same host, natively or in separate containers without
 user namespace separation. Share the pathname socket and preserve the
 invoking host UID/GID. See `notes/container-clients.md`. The
-daemon container does not need host networking or host PID visibility for
-reservation service. It needs NVML and the GPUs it manages.
+daemon container does not need host networking. It needs NVML, the GPUs it
+manages and `--pid=host`: without host PIDs it cannot tell which user or
+reservation a GPU process belongs to (see `notes/unmanaged-processes.md`).
 
 The socket directory must be owned by root or the daemon's uid and not
 group/world-writable. `bind` applies the umask, so the service explicitly
-sets socket permissions afterward (default `0666`). Directory write access
-would permit replacing the daemon socket with an impostor.
+sets socket permissions afterward (default `0666`), through a descriptor
+that must be a socket of its own, never through a symlink. Directory write
+access would permit replacing the daemon socket with an impostor.
 
 `SO_PEERCRED` user IDs are translated into the receiver's user namespace.
 The daemon rejects overflow/unmapped UIDs. User namespace remapping is not
@@ -48,13 +50,16 @@ hello(version) -----------------> hello_ack or denied
 ping/status --------------------> pong/status_reply
 acquire ------------------------> granted, denied, or queued then granted/denied
 child inherits the open fd
+idle_stop <---------------------- GPUs idle for idle_stop_ms (at most once)
 last fd closes -----------------> release/cancel and pump queue
 ```
 
 One connection holds at most one reservation. A grant carries the hold
 limit (`max_hold_ms`) read under the lock that granted it. The client, not
 the daemon, stops the command when it ends; the daemon's held session only
-logs once that the limit passed and keeps waiting for the fd to close. Every pre-acquire read/write
+logs once that the limit passed and keeps waiting for the fd to close. An
+idle limit (`idle_stop_ms`) works alike, but only the daemon can see idle
+GPUs, so it sends `IdleStop`; a failed write never ends the hold. Every pre-acquire read/write
 is bounded by the handshake timeout; held and queued connections wait as
 long as needed. Connection, per-user held-GPU and queued-request caps bound
 resource use. `SessionGuard::drop` releases state even on task cancellation.
@@ -73,7 +78,7 @@ only the wrapper does not release GPUs still used by its child.
 
 Integers are little-endian. Bodies are capped at 64 KiB before allocation;
 string/list bounds and field relationships are validated by the codec.
-The ten message types and exact fields are in
+The message types and exact fields are in
 `crates/gpudog-core/src/protocol/mod.rs` and `docs/developer/protocol.md`.
 Existing layout or enum-value changes require a protocol version bump.
 Unknown deny reasons can still carry a readable detail.
@@ -84,7 +89,8 @@ Grants/status retain logical daemon indices as metadata alongside UUIDs.
 See `notes/device-identity.md`.
 Clients can read all reservations; command text is advisory, sanitized at
 the daemon boundary and again by renderers. `dash` is terminal-only and has
-no HTTP server. Its local NVML process query is not a daemon scheduling input.
+no HTTP server. It shows only what the daemon reports and queries neither
+NVML nor `/proc` itself.
 
 ## Why
 
