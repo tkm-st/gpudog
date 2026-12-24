@@ -6,24 +6,18 @@
   --md-primary-bg-color: #ffffff;
   --md-accent-fg-color: #1a1a1a;
   --md-accent-fg-color--transparent: rgba(0, 0, 0, 0.06);
-  --md-typeset-a-color: #1a1a1a;
 }
 
 [data-md-color-scheme="slate"] {
   --md-primary-fg-color: #f2f2f2;
   --md-primary-bg-color: #1a1a1a;
   --md-accent-fg-color: #f2f2f2;
+  --md-accent-bg-color: #1a1a1a;
   --md-accent-fg-color--transparent: rgba(255, 255, 255, 0.1);
-  --md-typeset-a-color: #f2f2f2;
 }
 
 /* Page headings */
-.md-typeset h1 {
-  font-weight: 700;
-}
-
 .md-typeset h2 {
-  font-weight: 700;
   border-bottom: 0.05rem solid var(--md-default-fg-color--lightest);
   padding-bottom: 0.3rem;
 }
@@ -41,13 +35,10 @@
   background-color: var(--md-default-fg-color--lightest);
 }
 
-/* Buttons: black on white pages, white on dark ones */
-.md-typeset .md-button--primary,
-.md-typeset .md-button--primary:focus,
-.md-typeset .md-button--primary:hover {
-  color: var(--md-primary-bg-color);
-  background-color: var(--md-primary-fg-color);
-  border-color: var(--md-primary-fg-color);
+/* Keyboard focus on content tabs: the theme only changes the colour, which
+   does not show in black and white. */
+.md-typeset .tabbed-set > input.focus-visible ~ .tabbed-labels {
+  outline: 0.1rem solid var(--md-accent-fg-color);
 }
 
 /* Notes are grey; warnings keep the theme's colour so they stand out. */

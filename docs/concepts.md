@@ -16,7 +16,7 @@ flowchart TD
     request -- "GPUs available" --> running["Your process runs"]
     request -- "GPUs not available" --> queue["Waits in the queue"]
     queue -- "GPUs granted" --> running
-    queue -- "-t runs out" --> timeout["Ends without starting it"]
+    queue -- "timeout (-t) ends" --> timeout["Ends without starting your process"]
     running -- "last process exits" --> released["GPUs released"]
 ```
 

@@ -25,9 +25,10 @@ Docker engine creates `/run/gpudog` on the host, owned by root with mode
 `0755`, whenever it is missing.
 
 !!! note "If your engine does not create the directory"
-    For example with user namespace remapping enabled, add the line
-    `d /run/gpudog 0755 root root -` in `/etc/tmpfiles.d/gpudog.conf`,
-    which recreates it at every boot. The directory must be owned by root and
+    If `/run/gpudog` is not created (for example with user namespace
+    remapping enabled), add the line `d /run/gpudog 0755 root root -` in
+    `/etc/tmpfiles.d/gpudog.conf`, which recreates the directory at every
+    boot. The directory must be owned by root and
     must not be writable by group or others; the daemon refuses to
     start otherwise (see [Security model](administration/security.md)).
 

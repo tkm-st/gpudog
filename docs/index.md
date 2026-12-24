@@ -93,9 +93,9 @@ gpudog: holding gpu(s) 0 (GPU-8f6a1c2d-0000-1111-2222-333344445555)
 
     Cargo, tests and the protocol.
 
-*   :lucide-list-checks: **[Quick reference](advanced/cli-options.md)**
+*   :lucide-list-checks: **[Quick reference](quickstart/environment.md)**
 
-    Short lists of options and settings.
+    Requirements, short guides and options.
 
 ///
 

@@ -15,24 +15,29 @@ notes/                 design notes for maintainers
 
 ## Overview
 
+`gpudog run` checks which GPUs are visible, asks `gpudogd` for some of them
+over a Unix socket and starts the user's command, which inherits the socket.
+In the daemon, `service` passes requests to `scheduler` and the GPU usage it
+observes through `gpu_processes` and `process_watcher`.
+
 ```mermaid
 flowchart TD
     job["User's command"]
     client["gpudog run"]
-    cuda["CUDA driver"]
+    cuda["CUDA driver and NVML"]
     subgraph daemon["gpudogd"]
         service["service"]
         scheduler["scheduler"]
-        watcher["process_watcher"]
+        observer["gpu_processes and<br>process_watcher"]
     end
     nvml["NVML and /proc"]
     client -- "starts with granted UUIDs" --> job
-    client -- "reads visible GPUs" --> cuda
+    client -- "checks visible GPUs" --> cuda
     client <-- "Unix socket" --> service
     job -. "inherits the socket" .-> service
     service <--> scheduler
-    watcher -- "observed usage" --> service
-    watcher -- "reads" --> nvml
+    observer -- "observed usage" --> service
+    observer -- "reads" --> nvml
 ```
 
 ## Modules
