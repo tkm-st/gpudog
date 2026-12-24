@@ -40,8 +40,8 @@ release's section.
 
 ### Changed
 
-*   `gpudog run` refuses a value attached to a short option, such as `-t5m`
-    or `-n2`, with exit status `2` and
+*   `gpudog run` refuses a word such as `-t5m` or `-n2` in place of `-t 5m`
+    or `-n 2`, with exit status `2` and
     `error: write '-t 5m', not '-t5m' (to run a command of that name, put '--' before it)`.
     Before, it took the word for the command: it dropped the option, waited
     for a GPU and then failed to run `-t5m`.

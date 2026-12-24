@@ -85,7 +85,11 @@ pub(crate) fn parse(args: Vec<OsString>) -> Result<Cli, clap::Error> {
             .into_iter()
             .find(|option| word.len() > option.len() && word.starts_with(option));
         if let (false, Some(option)) = (separated, option) {
-            let value = word[option.len()..].trim_start_matches('=');
+            let value = &word[option.len()..];
+            let value = match value.strip_prefix('=').unwrap_or(value) {
+                "" => "<VALUE>",
+                value => value,
+            };
             let mut gpudog = Cli::command();
             gpudog.build();
             let run = gpudog.find_subcommand_mut("run").expect("defined above");
@@ -120,6 +124,7 @@ mod tests {
             ("-t150ms", "write '-t 150ms', not '-t150ms'"),
             ("-t=5m", "write '-t 5m', not '-t=5m'"),
             ("-n1", "write '-n 1', not '-n1'"),
+            ("-n=", "write '-n <VALUE>', not '-n='"),
             ("-g0,1", "write '-g 0,1', not '-g0,1'"),
             ("-s/x.sock", "write '-s /x.sock', not '-s/x.sock'"),
         ] {

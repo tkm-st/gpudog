@@ -1474,27 +1474,25 @@ async fn requests_beyond_the_burst_are_logged_only_if_granted() {
         sink,
     )
     .unwrap();
-    let notice = "made more than 50 requests in 10 seconds; \
-                  this user's further requests are logged only if granted GPUs";
-    for made in 0..LOGGED_REQUESTS + 3 {
-        assert_eq!(
-            lines_with(&events, notice).len(),
-            usize::from(made > LOGGED_REQUESTS)
-        );
+    let burst = LOGGED_REQUESTS as usize;
+    let notices = || {
+        lines_with(
+            &events,
+            "made more than 50 requests in 10 seconds; \
+             this user's further requests are logged only if granted GPUs",
+        )
+        .len()
+    };
+    for _ in 0..burst {
         let mut client = Client::ready(&service).await;
         assert_eq!(
             deny_reason(&client.acquire(want(2)).await),
             Some(DenyReason::UNSATISFIABLE)
         );
     }
-    // Denied before it even reaches the scheduler: unlogged as well.
-    let mut client = Client::ready(&service).await;
-    client.acquire(by_uuid(&["GPU-elsewhere"])).await;
-    let burst = LOGGED_REQUESTS as usize;
-    assert_eq!(lines_with(&events, " acquire ").len(), burst);
-    assert_eq!(lines_with(&events, " denied: ").len(), burst);
 
-    // One that is granted keeps its whole trail, command included.
+    // One that is granted keeps its whole trail, command included, so
+    // there is nothing to warn about.
     let mut holder = Client::ready(&service).await;
     let granted = holder
         .acquire(Acquire {
@@ -1505,14 +1503,23 @@ async fn requests_beyond_the_burst_are_logged_only_if_granted() {
     assert!(is_granted(&granted));
     assert_eq!(lines_with(&events, " command=train").len(), 1);
     assert_eq!(lines_with(&events, " granted gpus=").len(), 1);
+    assert_eq!(notices(), 0);
 
-    // One that gives up while queued leaves nothing.
+    // One that waits is left out, which the log says while it waits.
     let mut waiter = Client::ready(&service).await;
     assert!(is_queued(&waiter.acquire(want(1)).await));
+    assert_eq!(notices(), 1);
     drop(waiter);
     eventually(|| service.active_connections() == 1).await;
+    // So are those denied by the scheduler and before reaching it.
+    for request in [want(2), by_uuid(&["GPU-elsewhere"])] {
+        let mut client = Client::ready(&service).await;
+        assert!(deny_reason(&client.acquire(request).await).is_some());
+    }
     assert_eq!(lines_with(&events, " acquire ").len(), burst + 1);
+    assert_eq!(lines_with(&events, " denied: ").len(), burst);
     assert!(lines_with(&events, "released its reservation").is_empty());
+    assert_eq!(notices(), 1);
 
     drop(holder);
     eventually(|| lines_with(&events, "released its reservation").len() == 1).await;

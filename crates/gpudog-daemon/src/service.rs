@@ -631,6 +631,20 @@ impl Shared {
         }
     }
 
+    /// Says that a request of `peer` was left out of the log.
+    fn warn_unlogged(&self, peer: &PeerCredentials) {
+        self.log_noise(
+            Some(peer.uid),
+            Noise::UnloggedRequests,
+            LogLevel::Warning,
+            &format!(
+                "{peer} made more than {LOGGED_REQUESTS} requests in {} seconds; \
+                 this user's further requests are logged only if granted GPUs",
+                NOISE_WINDOW.as_secs()
+            ),
+        );
+    }
+
     fn admit(&self, uid: Option<u32>, noise: Noise) -> Option<u64> {
         self.throttle
             .lock()
@@ -1907,20 +1921,6 @@ async fn handle_acquire(
     // Decided once, so a request is logged from start to end or, unless it
     // is granted, not at all.
     guard.unlogged = shared.admit(Some(peer.uid), Noise::Request).is_none();
-    if guard.unlogged {
-        // At once, not with a later request: one left out may be waiting,
-        // and whoever reads the log must be able to tell.
-        shared.log_noise(
-            Some(peer.uid),
-            Noise::UnloggedRequests,
-            LogLevel::Warning,
-            &format!(
-                "{peer} made more than {LOGGED_REQUESTS} requests in {} seconds; \
-                 this user's further requests are logged only if granted GPUs",
-                NOISE_WINDOW.as_secs()
-            ),
-        );
-    }
     let (timeout, observing) = {
         let state = shared.lock();
         (state.config.handshake_timeout, state.observation.enabled)
@@ -1941,7 +1941,9 @@ async fn handle_acquire(
     } = match resolved {
         Ok(resolved) => resolved,
         Err((denial, warning)) => {
-            if !guard.unlogged {
+            if guard.unlogged {
+                shared.warn_unlogged(peer);
+            } else {
                 shared.log(
                     LogLevel::Access,
                     &format!("{peer} denied: {}", String::from_utf8_lossy(&denial.detail)),
@@ -2007,6 +2009,11 @@ async fn handle_acquire(
         state.submit(&submission, now)
     };
     shared.rearm.notify_one();
+    // Now, not when it ends: whoever reads the log must be able to tell
+    // that a request may be waiting unlogged.
+    if guard.unlogged && !matches!(outcome, Reply::Granted { .. }) {
+        shared.warn_unlogged(peer);
+    }
 
     let outcome = match wakeup {
         None => outcome,

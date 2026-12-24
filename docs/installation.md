@@ -254,7 +254,7 @@ with `nvidia-smi` and ask the users before you restart, if:
     or the daemon is from an earlier development build that never logs it);
 *   it contains `log line(s) dropped`;
 *   it contains `further requests are logged only if granted GPUs`: some of
-    that user's requests, which may still be waiting, were not logged; or
+    that user's requests were not logged, and one may still be waiting; or
 *   `sudo journalctl -b | grep -i 'suppressed.*gpudogd'` prints anything:
     journald dropped some of the daemon's lines.
 
