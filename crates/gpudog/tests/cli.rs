@@ -1153,7 +1153,7 @@ impl gpudog_daemon::gpu_processes::GpuProcessSource for NoGpuProcesses {
 /// A one-GPU daemon that observes no GPU process, reading the host's
 /// `/proc` so that `gpudog run` is found as the holder, with an idle limit
 /// of `idle_stop_ms`. Returns once the first observation has succeeded, so
-/// a request is granted at once.
+/// a request is granted at once, or waits for an observation in progress.
 async fn start_idle_for(idle_stop_ms: u64) -> Service {
     let config = ServiceConfig {
         socket_path: scratch_socket(),
@@ -1192,7 +1192,7 @@ async fn the_idle_limit_stops_a_command_that_leaves_its_gpus_idle() {
     assert!(started.elapsed() < Duration::from_secs(10));
     assert_eq!(result.code, Some(143), "{}", result.stderr);
     assert!(
-        result.stderr.starts_with(&format!(
+        result.stderr.contains(&format!(
             "gpudog: holding gpu(s) 0 ({}); idle limit 300ms\n",
             support::uuid(0)
         )),
@@ -1216,12 +1216,13 @@ async fn a_command_that_ends_before_its_idle_limit_exits_and_frees_its_gpus() {
     let result = output(run_on(&service, &[], &["true"])).await;
     assert!(started.elapsed() < Duration::from_secs(10));
     assert_eq!(result.code, Some(0), "{}", result.stderr);
-    assert_eq!(
-        result.stderr,
-        format!(
+    assert!(
+        result.stderr.ends_with(&format!(
             "gpudog: holding gpu(s) 0 ({}); idle limit 1m\n",
             support::uuid(0)
-        )
+        )),
+        "{}",
+        result.stderr
     );
     eventually(|| service.with_scheduler(Scheduler::free_device_count) == 1).await;
 }
