@@ -17,8 +17,8 @@ notes/                 design notes for maintainers
 
 `gpudog run` checks which GPUs are visible, asks `gpudogd` for some of them
 over a Unix socket and starts the user's command, which inherits the socket.
-In the daemon, `service` passes requests to `scheduler` and the GPU usage it
-observes through `gpu_processes` and `process_watcher`.
+In the daemon, `service` observes GPU usage through `gpu_processes` and
+`process_watcher`, and passes requests and that usage to `scheduler`.
 
 ```mermaid
 flowchart TD
