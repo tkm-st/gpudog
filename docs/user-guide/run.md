@@ -33,8 +33,8 @@ $ gpudog run -n 2 -- train -n 5
 $ gpudog run -n 2 train -n 5
 ```
 
-Put a space between a short option and its value: `-t 5m`, not `-t5m`. The
-attached form is refused before anything is requested, with exit status `2`.
+Put a space between a short option and its value: `-t 5m`. A word such as
+`-t5m` or `-n2` is refused before anything is requested, with exit status `2`.
 After `--`, any word is the command, even one such as `-t5m`.
 
 ### `-n`, `--num_gpus`
@@ -285,8 +285,9 @@ holds the reservation, has exited (see [Reservations](../concepts.md#reservation
     `exec` (for example `exec python train.py`) so that it receives `SIGTERM`.
 *   A signal that was already ignored when `gpudog` started, for example
     `SIGHUP` under `nohup gpudog run ...`, stays ignored for the command.
-    The exception is `SIGCHLD`: the command starts with its default action,
-    because `gpudog` could not learn the command's exit status otherwise.
+    The exceptions are `SIGPIPE` and `SIGCHLD`, which always start with their
+    default action. While `SIGCHLD` is ignored, `gpudog` could not learn the
+    command's exit status.
 *   Ctrl-Z stops both `gpudog` and the command. The GPUs stay reserved while
     they are stopped; resume them with `fg` or end them.
 *   If `gpudog` itself is killed (for example with `SIGKILL`), the command keeps

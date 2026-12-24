@@ -253,8 +253,8 @@ with `nvidia-smi` and ask the users before you restart, if:
     `gpudogd ... (protocol vN) starting` line (the journal no longer has it,
     or the daemon is from an earlier development build that never logs it);
 *   it contains `log line(s) dropped`;
-*   it contains `requests not logged before this one`: a user made so many
-    requests that some, which may still be waiting, were not logged; or
+*   it contains `further requests are logged only if granted GPUs`: some of
+    that user's requests, which may still be waiting, were not logged; or
 *   `sudo journalctl -b | grep -i 'suppressed.*gpudogd'` prints anything:
     journald dropped some of the daemon's lines.
 

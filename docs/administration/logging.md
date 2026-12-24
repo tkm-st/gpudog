@@ -6,7 +6,7 @@ files and no log directory to configure.
 | Level | Contents |
 | -- | -- |
 | Access / info | Startup (the first line is `gpudogd <version> (protocol v<N>) starting`) and shutdown, loaded config, configuration reloads, GPUs, acquire, grant, denial and release, and notes on GPU process observation (a job with too many processes to follow, a kernel without child lists). |
-| Warning | Config warnings, a missing default config file, a new socket directory left with the umask's mode, keys that need a restart after a reload, connection limits reached, rejected connections, version mismatches, handshake timeouts, a client whose process the daemon cannot read, a request for a GPU the daemon does not manage, and GPU processes without a readable owner. |
+| Warning | Config warnings, a missing default config file, a new socket directory left with the umask's mode, keys that need a restart after a reload, connection limits reached, rejected connections, version mismatches, handshake timeouts, a client whose process the daemon cannot read, a request for a GPU the daemon does not manage, a user whose requests are too many to log, and GPU processes without a readable owner. |
 | Error | Protocol violations, transport errors, startup failures, failed GPU observations (such as `cannot read procfs: ...`) and refused reloads ([Changing the configuration](configuration.md#changing-the-configuration)). |
 
 Untrusted text is sanitised and bounded, so one event stays on one log line.
@@ -34,11 +34,11 @@ pid of that connection only, not those of the lines left out.
 Requests are limited too, because a user can also make requests that are
 denied in a loop. After 50 requests from one user within 10 seconds, that
 user's further requests in those 10 seconds are logged only if they are
-granted GPUs. One that is denied or cancelled leaves no `acquire`, `denied:`
-or `released its reservation` line. The user's next request after that says
-how many were affected, at the end of its first line:
-`(requests not logged before this one: 12)`. A request that is granted GPUs
-always has its `acquire`, `granted` and `released its reservation` lines,
+granted GPUs. One that is denied, cancelled or still waiting has no
+`acquire`, `denied:` or `released its reservation` line. The first such
+request logs a warning, itself limited to once every 10 seconds per user:
+`uid=... gid=... pid=... made more than 50 requests in 10 seconds; this user's further requests are logged only if granted GPUs`.
+A request that is granted GPUs always has its `acquire`, `granted` and `released its reservation` lines,
 so a user who is granted free GPUs and releases them in a loop can still
 write many lines.
 

@@ -43,12 +43,12 @@ release's section.
 *   `gpudog run` refuses a value attached to a short option, such as `-t5m`
     or `-n2`, with exit status `2` and
     `error: write '-t 5m', not '-t5m' (to run a command of that name, put '--' before it)`.
-    Before, it dropped the option, waited for a GPU and then failed to run a
-    command called `-t5m`.
+    Before, it took the word for the command: it dropped the option, waited
+    for a GPU and then failed to run `-t5m`.
 *   After 50 requests from one user within 10 seconds, the daemon logs that
     user's further requests in those 10 seconds only if they are granted
-    GPUs. The next logged request ends with
-    `(requests not logged before this one: N)`. See
+    GPUs, and warns
+    `made more than 50 requests in 10 seconds; this user's further requests are logged only if granted GPUs`. See
     [Repeated warnings](https://github.com/tkm-st/gpudog/blob/main/docs/administration/logging.md#repeated-warnings).
 *   With `allocation_order` set, a job's GPUs are listed in that order: the
     first is its CUDA number `0`, and `holding gpu(s)`, `gpudog dash` and the

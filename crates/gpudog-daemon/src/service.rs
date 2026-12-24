@@ -102,6 +102,8 @@ enum Noise {
     ProtocolViolation,
     /// A whole request, not a line: see [`handle_acquire`].
     Request,
+    /// The warning that further requests are not all logged.
+    UnloggedRequests,
 }
 
 impl Noise {
@@ -1904,12 +1906,21 @@ async fn handle_acquire(
     let (id, identity) = (guard.id, guard.identity);
     // Decided once, so a request is logged from start to end or, unless it
     // is granted, not at all.
-    let admitted = shared.admit(Some(peer.uid), Noise::Request);
-    guard.unlogged = admitted.is_none();
-    let skipped_note = match admitted {
-        None | Some(0) => String::new(),
-        Some(n) => format!(" (requests not logged before this one: {n})"),
-    };
+    guard.unlogged = shared.admit(Some(peer.uid), Noise::Request).is_none();
+    if guard.unlogged {
+        // At once, not with a later request: one left out may be waiting,
+        // and whoever reads the log must be able to tell.
+        shared.log_noise(
+            Some(peer.uid),
+            Noise::UnloggedRequests,
+            LogLevel::Warning,
+            &format!(
+                "{peer} made more than {LOGGED_REQUESTS} requests in {} seconds; \
+                 this user's further requests are logged only if granted GPUs",
+                NOISE_WINDOW.as_secs()
+            ),
+        );
+    }
     let (timeout, observing) = {
         let state = shared.lock();
         (state.config.handshake_timeout, state.observation.enabled)
@@ -1933,10 +1944,7 @@ async fn handle_acquire(
             if !guard.unlogged {
                 shared.log(
                     LogLevel::Access,
-                    &format!(
-                        "{peer} denied: {}{skipped_note}",
-                        String::from_utf8_lossy(&denial.detail)
-                    ),
+                    &format!("{peer} denied: {}", String::from_utf8_lossy(&denial.detail)),
                 );
             }
             if let Some(warning) = warning {
@@ -1971,10 +1979,7 @@ async fn handle_acquire(
     } else {
         format!(" command={command}")
     };
-    let acquire_line = format!(
-        "{peer} acquire {}{command_note}{skipped_note}",
-        describe(request)
-    );
+    let acquire_line = format!("{peer} acquire {}{command_note}", describe(request));
     if !guard.unlogged {
         shared.log(LogLevel::Access, &acquire_line);
     }

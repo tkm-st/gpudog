@@ -300,15 +300,7 @@ async fn sigterm_is_forwarded_to_the_child() {
 /// SIG_IGN on, and sh cannot trap a signal ignored on entry, so tests that
 /// rely on the default disposition skip rather than fail.
 fn runner_ignores(signal: Signal) -> bool {
-    let ignored = std::fs::read_to_string("/proc/self/status")
-        .ok()
-        .and_then(|status| {
-            status
-                .lines()
-                .find_map(|line| line.strip_prefix("SigIgn:"))
-                .and_then(|mask| u64::from_str_radix(mask.trim(), 16).ok())
-        })
-        .unwrap_or(0);
+    let ignored = sig_ign(&std::fs::read_to_string("/proc/self/status").unwrap());
     let skip = ignored & (1 << (signal as i32 - 1)) != 0;
     if skip {
         eprintln!("skipped: the test runner started with {signal} ignored");
@@ -368,13 +360,13 @@ fn from_shell(shell: &str, script: &str) -> Command {
     command
 }
 
-/// The mask in the `SigIgn:` line a command printed from /proc/self/status.
-fn sig_ign(stdout: &str) -> u64 {
-    stdout
+/// The mask in the `SigIgn:` line of `status`, from /proc/self/status.
+fn sig_ign(status: &str) -> u64 {
+    status
         .lines()
         .find_map(|line| line.strip_prefix("SigIgn:"))
         .map(|mask| u64::from_str_radix(mask.trim(), 16).unwrap())
-        .expect("the command printed its SigIgn mask")
+        .expect("a SigIgn line")
 }
 
 #[tokio::test]
@@ -1284,28 +1276,13 @@ async fn outlive_the_daemon(max_hold_ms: u64, rest: &str) -> Outcome {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let service = {
         let _inside = runtime.enter();
-        let config = ServiceConfig {
-            socket_path: scratch_socket(),
-            require_secure_directory: false,
-            max_hold_ms,
-            idle_stop_ms: 60_000,
-            ..ServiceConfig::default()
-        };
-        Service::start(
-            Arc::new(StaticInventory::new(vec![
-                gpudog_daemon::gpu_inventory::GpuDevice {
-                    index: 0,
-                    nvml_index: 0,
-                    uuid: support::uuid(0),
-                    name: "mock device".into(),
-                },
-            ])),
-            None,
-            config,
-            discard_log(),
-        )
-        .unwrap()
+        start_holding_for(max_hold_ms)
     };
+    let config = ServiceConfig {
+        idle_stop_ms: 60_000,
+        ..service.config()
+    };
+    service.reconfigure(&config, None).unwrap();
     let started = scratch_socket().with_extension("started");
     let gone = started.with_extension("gone");
     let script = format!(

@@ -19,9 +19,9 @@ err() {
     fail=1
 }
 
-# Everything below comes from the index, not the working tree: that is what
-# the commit will hold. -z keeps names git would otherwise quote (non-ASCII,
-# spaces) as they are.
+# Checks 1 to 5 read the index, not the working tree: that is what the
+# commit will hold. -z keeps names git would otherwise quote, such as
+# non-ASCII ones, as they are.
 staged=()
 markdown=()
 while IFS= read -r -d '' meta && IFS= read -r -d '' path; do

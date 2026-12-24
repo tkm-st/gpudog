@@ -1454,18 +1454,6 @@ async fn requests_for_an_unmanaged_device_are_throttled_in_the_log() {
     );
 }
 
-/// Uses up this uid's logged requests, then makes `more` unlogged ones. The
-/// daemon must have one GPU: each request asks for two.
-async fn make_unlogged_requests(service: &Service, more: u64) {
-    for _ in 0..LOGGED_REQUESTS + more {
-        let mut client = Client::ready(service).await;
-        assert_eq!(
-            deny_reason(&client.acquire(want(2)).await),
-            Some(DenyReason::UNSATISFIABLE)
-        );
-    }
-}
-
 fn lines_with(events: &Events, text: &str) -> Vec<String> {
     events
         .lock()
@@ -1486,7 +1474,19 @@ async fn requests_beyond_the_burst_are_logged_only_if_granted() {
         sink,
     )
     .unwrap();
-    make_unlogged_requests(&service, 3).await;
+    let notice = "made more than 50 requests in 10 seconds; \
+                  this user's further requests are logged only if granted GPUs";
+    for made in 0..LOGGED_REQUESTS + 3 {
+        assert_eq!(
+            lines_with(&events, notice).len(),
+            usize::from(made > LOGGED_REQUESTS)
+        );
+        let mut client = Client::ready(&service).await;
+        assert_eq!(
+            deny_reason(&client.acquire(want(2)).await),
+            Some(DenyReason::UNSATISFIABLE)
+        );
+    }
     // Denied before it even reaches the scheduler: unlogged as well.
     let mut client = Client::ready(&service).await;
     client.acquire(by_uuid(&["GPU-elsewhere"])).await;
@@ -1516,29 +1516,6 @@ async fn requests_beyond_the_burst_are_logged_only_if_granted() {
 
     drop(holder);
     eventually(|| lines_with(&events, "released its reservation").len() == 1).await;
-}
-
-#[tokio::test]
-async fn the_next_logged_request_says_how_many_were_not() {
-    let (sink, events) = recording_log();
-    let service = Service::start(
-        Arc::new(StaticInventory::with_count(1)),
-        None,
-        test_config(scratch_socket()),
-        sink,
-    )
-    .unwrap();
-    make_unlogged_requests(&service, 3).await;
-    for window in service.shared.throttle.lock().unwrap().windows.values_mut() {
-        window.opened -= NOISE_WINDOW;
-    }
-    let mut client = Client::ready(&service).await;
-    client.acquire(want(2)).await;
-    let last = lines_with(&events, " acquire ").pop().unwrap();
-    assert!(
-        last.ends_with(" (requests not logged before this one: 3)"),
-        "{last}"
-    );
 }
 
 #[tokio::test]

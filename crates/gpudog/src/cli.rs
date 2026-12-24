@@ -79,9 +79,7 @@ pub(crate) enum Command {
 pub(crate) fn parse(args: Vec<OsString>) -> Result<Cli, clap::Error> {
     let cli = Cli::try_parse_from(&args)?;
     if let Command::Run { command, .. } = &cli.command {
-        let separated = args[..args.len() - command.len()]
-            .last()
-            .is_some_and(|word| word == "--");
+        let separated = args[args.len() - command.len() - 1] == "--";
         let word = command[0].to_string_lossy();
         let option = ["-s", "-g", "-n", "-t"]
             .into_iter()
