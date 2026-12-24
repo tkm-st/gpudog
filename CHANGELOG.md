@@ -88,6 +88,11 @@ release's section.
     clients are now logged too.
 *   `gpudog health` exits with `0` when the daemon responds, even if its
     output is closed. It panicked with status `101`.
+*   A client that does not read the daemon's replies can no longer keep its
+    `granted gpus=` line or its
+    `still holds its reservation after its hold limit` line out of the log,
+    or delay an idle stop. If it is granted GPUs before `handshake_timeout_ms`
+    ends for its queued reply, it keeps them.
 
 ## [0.0.2] - 2026-12-06
 

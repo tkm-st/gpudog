@@ -17,6 +17,7 @@
 //! across an `.await`, so the runtime may be multi-threaded.
 
 use std::collections::HashMap;
+use std::convert::Infallible;
 use std::io;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
@@ -739,6 +740,20 @@ async fn read_within(line: &mut Line, timeout: Duration) -> Result<Option<Messag
     tokio::time::timeout(timeout, read(line))
         .await
         .map_err(|_| SessionError::HandshakeTimeout)?
+}
+
+/// Queues `message` behind what is still unsent, for [`flush`] to send.
+/// Does not wait for the peer while less than `Framed`'s backpressure
+/// boundary (8 KiB) is unsent.
+async fn feed(line: &mut Line, message: impl Into<Message>) -> Result<(), SessionError> {
+    line.feed(message.into()).await.map_err(SessionError::from)
+}
+
+/// Sends what [`feed`] queued. Cancel-safe: the rest stays queued.
+async fn flush(line: &mut Line) -> Result<(), SessionError> {
+    SinkExt::<Message>::flush(line)
+        .await
+        .map_err(SessionError::from)
 }
 
 /// [`write`] with a deadline, for a session that holds no reservation.
@@ -2015,20 +2030,35 @@ async fn handle_acquire(
         shared.warn_unlogged(peer);
     }
 
-    let outcome = match wakeup {
-        None => outcome,
-        Some(wakeup) => {
-            write_within(timeout, line, to_message(outcome)).await?;
-            // Whichever finishes first ends the other.
+    let (outcome, ended) = match wakeup {
+        None => (outcome, None),
+        Some(mut wakeup) => {
+            feed(line, to_message(outcome)).await?;
+            let waiting = async {
+                tokio::time::timeout(timeout, flush(line))
+                    .await
+                    .map_err(|_| SessionError::HandshakeTimeout)??;
+                await_peer_close(line).await
+            };
+            // Whichever finishes first ends the other. The outcome does not
+            // wait for the queued reply to be read: a grant holds GPUs from
+            // the moment it is made.
             tokio::select! {
                 biased;
-                delivered = wakeup => match delivered {
-                    Ok(outcome) => outcome,
+                delivered = &mut wakeup => match delivered {
+                    Ok(outcome) => (outcome, None),
                     // The waiter was removed: the session is unwinding.
                     Err(_) => return Ok(()),
                 },
-                // The peer went away while queued; the guard releases.
-                ended = await_peer_close(line) => return ended,
+                // The peer went away while queued; the guard releases. An
+                // outcome that arrived meanwhile is still logged below.
+                ended = waiting => {
+                    wakeup.close();
+                    match wakeup.try_recv() {
+                        Ok(outcome) => (outcome, Some(ended)),
+                        Err(_) => return ended,
+                    }
+                }
             }
         }
     };
@@ -2071,8 +2101,11 @@ async fn handle_acquire(
         }
         Reply::Queued { .. } => unreachable!("the scheduler never re-queues"),
     }
+    if let Some(ended) = ended {
+        return ended;
+    }
     if matches!(outcome, Reply::Granted { .. }) {
-        write(line, to_message(outcome)).await?;
+        feed(line, to_message(outcome)).await?;
         // Hold the reservation until the client's fd closes. The fd *is*
         // the lock.
         let (deadline, idle_reached) = {
@@ -2106,31 +2139,60 @@ async fn hold(
     line: &mut Line,
     peer: &PeerCredentials,
     id: RequestId,
-    mut deadline: Option<(Instant, u64)>,
+    deadline: Option<(Instant, u64)>,
+    idle_reached: Option<Arc<Notify>>,
+) -> Result<(), SessionError> {
+    // Apart from every write, so that a client that does not read its
+    // replies cannot hold this line back.
+    let report_overdue = async {
+        if let Some((at, limit_ms)) = deadline {
+            tokio::time::sleep_until(at.into()).await;
+            shared.log(
+                LogLevel::Access,
+                &format!(
+                    "{peer} still holds its reservation after its hold limit of {limit_ms} ms; \
+                     it is kept until the client closes it"
+                ),
+            );
+        }
+        std::future::pending::<Infallible>().await
+    };
+    tokio::select! {
+        ended = serve_holder(shared, line, peer, id, idle_reached) => ended,
+        never = report_overdue => match never {},
+    }
+}
+
+/// Sends the grant that [`feed`] queued, then answers pings until the
+/// holder closes the connection. Reads nothing while a reply is unsent, so
+/// a client that does not read cannot make the daemon buffer more.
+async fn serve_holder(
+    shared: &Shared,
+    line: &mut Line,
+    peer: &PeerCredentials,
+    id: RequestId,
     mut idle_reached: Option<Arc<Notify>>,
 ) -> Result<(), SessionError> {
+    let mut unsent = true;
     loop {
         tokio::select! {
-            // `Framed::next` is cancel-safe: a partial frame stays buffered.
-            message = read(line) => match message? {
+            // Cancel-safe: `Framed` keeps an unsent or partly read frame.
+            message = async {
+                // Not flushed if only `IdleStop` is left: failing to send
+                // that must not end the hold.
+                if unsent {
+                    flush(line).await?;
+                    unsent = false;
+                }
+                read(line).await
+            } => match message? {
                 None => return Ok(()),
-                Some(Message::Ping) => write(line, Message::Pong).await?,
+                Some(Message::Ping) => {
+                    feed(line, Message::Pong).await?;
+                    unsent = true;
+                }
                 Some(_) => return Err(SessionError::Protocol(ProtocolError::InvalidMessage)),
             },
-            () = async {
-                if let Some((at, _)) = deadline {
-                    tokio::time::sleep_until(at.into()).await;
-                }
-            }, if deadline.is_some() => {
-                let (_, limit_ms) = deadline.take().expect("guarded by is_some");
-                shared.log(
-                    LogLevel::Access,
-                    &format!(
-                        "{peer} still holds its reservation after its hold limit of {limit_ms} ms; \
-                         it is kept until the client closes it"
-                    ),
-                );
-            }
             () = async {
                 if let Some(reached) = &idle_reached {
                     reached.notified().await;
