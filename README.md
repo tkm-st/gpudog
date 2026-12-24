@@ -56,6 +56,19 @@ documentation of the latest stable release:
 To browse it as a website, run `uvx zensical serve` in the repository root.
 Build the static site with `uvx zensical build --clean`.
 
+## Agent skill
+
+The [GPUDog skill](skills/gpudog/SKILL.md) teaches AI agents how to reserve
+GPUs, check the queue and diagnose failed jobs. It requires the `gpudog`
+client and a running `gpudogd`.
+
+Copy the `skills/gpudog/` directory into your agent's skills directory.
+For example, if your agent reads `.agents/skills/`, the file in your project
+should be `.agents/skills/gpudog/SKILL.md`. Then try asking:
+
+> Use GPUDog to run `python train.py` on two GPUs. Wait up to ten minutes
+> for the reservation and report the exit status.
+
 ## Requirements
 
 *   Build: Rust >= 1.88, Cargo and a native Linux linker toolchain. No CUDA
