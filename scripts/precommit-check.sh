@@ -19,46 +19,49 @@ err() {
     fail=1
 }
 
-staged=$(git diff --cached --name-only)
+# Everything below comes from the index, not the working tree: that is what
+# the commit will hold. -z keeps names git would otherwise quote (non-ASCII,
+# spaces) as they are.
+staged=()
+markdown=()
+while IFS= read -r -d '' meta && IFS= read -r -d '' path; do
+    read -r _ mode _ object status <<<"$meta"
+    staged+=("$path")
+    # Removing a tracked artifact is the fix, not the problem.
+    [ "$status" = D ] && continue
 
-if [ -z "$staged" ]; then
-    echo "Nothing staged. Stage specific paths with 'git add <path>'."
-    exit 1
-fi
+    # 1. Embedded git repos (gitlinks). This repository has no submodules;
+    #    committing a nested checkout creates a gitlink with no .gitmodules
+    #    entry, which no clone can resolve.
+    if [ "$mode" = 160000 ]; then
+        err "embedded git repository staged (gitlink, mode 160000): $path"
+        note "Nested checkouts stay untracked; this repository has no submodules."
+        note "Fix:  git rm --cached '$path'"
+        continue
+    fi
 
-# 1. Embedded git repos (gitlinks). This repository has no submodules;
-#    committing a nested checkout creates a gitlink with no .gitmodules
-#    entry, which no clone can resolve.
-gitlinks=$(git diff --cached --raw | awk '$2 == "160000" { print $NF }')
-if [ -n "$gitlinks" ]; then
-    err "embedded git repository staged (gitlink, mode 160000)"
-    note "$gitlinks"
-    note ""
-    note "Nested checkouts stay untracked; this repository has no submodules."
-    note "Fix:  git rm --cached <path>"
-fi
-
-# 2. Build output and other artifacts that must never be tracked. Deletions
-#    are skipped: removing a tracked artifact is the fix, not the problem.
-added=$(git diff --cached --name-only --diff-filter=d)
-while IFS= read -r path; do
+    # 2. Build output and other artifacts that must never be tracked.
     case "$path" in
         target | target/* | */target/* | build/* | externals/* | compile_commands.json | .cache/* | .vscode/* | tmp/* | .env)
             err "artifact staged: $path"
             note "Fix:  git restore --staged '$path'"
             ;;
+        *.md) markdown+=("$path") ;;
     esac
-done <<<"$added"
 
-# 3. Large blobs. Nothing in this repo's source should approach this.
-while IFS= read -r path; do
-    [ -f "$path" ] || continue
-    size=$(stat -c %s "$path" 2>/dev/null || echo 0)
-    if [ "$size" -gt 1048576 ]; then
+    # 3. Large blobs. Nothing in this repo's source should approach this.
+    if ! size=$(git cat-file -s "$object"); then
+        err "cannot read the staged content of $path"
+    elif [ "$size" -gt 1048576 ]; then
         err "large file staged: $path ($((size / 1024)) KiB)"
         note "Confirm this belongs in git history; it cannot be removed later without a rewrite."
     fi
-done <<<"$staged"
+done < <(git diff --cached --raw -z --no-abbrev --no-renames)
+
+if [ "${#staged[@]}" -eq 0 ]; then
+    echo "Nothing staged. Stage specific paths with 'git add <path>'."
+    exit 1
+fi
 
 # 4. Obvious secrets. A coarse net, not a guarantee. The token pattern has
 #    matched an ordinary Rust variable named `token` before; rename the
@@ -79,12 +82,11 @@ if git diff --cached -U0 | grep -nE '^\+(<{7}|>{7}) ' >/dev/null 2>&1; then
 fi
 
 # 6. Markdown lint, if the repo's config and a runner are both present.
-md=$(printf '%s\n' "$staged" | grep '\.md$' || true)
-if [ -n "$md" ] && [ -f .markdownlint.json ] && command -v npx >/dev/null 2>&1; then
-    if ! npx --no-install markdownlint-cli2 $md >/dev/null 2>&1; then
+if [ "${#markdown[@]}" -gt 0 ] && [ -f .markdownlint.json ] && command -v npx >/dev/null 2>&1; then
+    if ! npx --no-install markdownlint-cli2 "${markdown[@]}" >/dev/null 2>&1; then
         if npx --no-install markdownlint-cli2 --help >/dev/null 2>&1; then
             printf '\nWARNING: markdownlint reported issues:\n'
-            npx --no-install markdownlint-cli2 $md 2>&1 | sed 's/^/  /'
+            npx --no-install markdownlint-cli2 "${markdown[@]}" 2>&1 | sed 's/^/  /'
             note "Not blocking, but fix before pushing."
         fi
     fi
@@ -106,5 +108,5 @@ if [ "$fail" -ne 0 ]; then
 fi
 
 echo "Staged changes look safe:"
-printf '%s\n' "$staged" | sed 's/^/  /'
+printf '  %s\n' "${staged[@]}"
 exit 0

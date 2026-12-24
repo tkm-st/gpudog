@@ -101,6 +101,7 @@ npx --yes markdownlint-cli2@0.24.0 "**/*.md" "#target" "#tmp" "#externals" "#bui
 python3 scripts/check-repo-text.py      # AGENTS.md paths, stated protocol version
 python3 scripts/gen-golden.py --check   # protocol fixtures match their generator
 scripts/precommit-check.sh               # staged index, before each commit
+python3 scripts/test-precommit-check.py  # after changing precommit-check.sh
 ```
 
 Run Release tests for scheduler, service, watcher and lifetime changes.
