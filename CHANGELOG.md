@@ -73,6 +73,10 @@ release's section.
     `cannot chmod <path>: it was replaced after bind`.
 *   `gpudog dash` shows `unknown free` whenever it says that new grants are
     paused. Right after a reload, for example, it could show a number.
+*   The daemon drops a client that does not read the answer to its request
+    within `handshake_timeout_ms` when it is denied or queued, and logs
+    `handshake timed out`. Such a client could keep a connection slot for as
+    long as it liked.
 
 ## [0.0.2] - 2026-12-06
 

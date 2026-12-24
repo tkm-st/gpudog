@@ -2018,7 +2018,7 @@ async fn handle_acquire(
     let outcome = match wakeup {
         None => outcome,
         Some(wakeup) => {
-            write(line, to_message(outcome)).await?;
+            write_within(timeout, line, to_message(outcome)).await?;
             // Whichever finishes first ends the other.
             tokio::select! {
                 biased;
@@ -2071,9 +2071,8 @@ async fn handle_acquire(
         }
         Reply::Queued { .. } => unreachable!("the scheduler never re-queues"),
     }
-    let granted = matches!(outcome, Reply::Granted { .. });
-    write(line, to_message(outcome)).await?;
-    if granted {
+    if matches!(outcome, Reply::Granted { .. }) {
+        write(line, to_message(outcome)).await?;
         // Hold the reservation until the client's fd closes. The fd *is*
         // the lock.
         let (deadline, idle_reached) = {
@@ -2090,7 +2089,9 @@ async fn handle_acquire(
         };
         hold(shared, line, peer, id, deadline, idle_reached).await
     } else {
-        Ok(())
+        // Nothing is held: a client that does not read this only pins a
+        // connection slot.
+        write_within(timeout, line, to_message(outcome)).await
     }
 }
 

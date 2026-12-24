@@ -1171,6 +1171,61 @@ async fn a_client_that_never_reads_its_replies_is_dropped() {
     drop(writer);
 }
 
+/// How many pongs fit in a socket nobody reads; the next write blocks.
+fn pongs_that_fit() -> usize {
+    use std::io::Write;
+    let (mut writer, _reader) = std::os::unix::net::UnixStream::pair().unwrap();
+    writer.set_nonblocking(true).unwrap();
+    let pong = protocol::encode(&Message::Pong).unwrap();
+    (0..).take_while(|_| writer.write(&pong).is_ok()).count()
+}
+
+#[tokio::test]
+async fn a_client_that_never_reads_the_answer_to_its_request_is_dropped() {
+    // It holds no GPU, so it must not keep a connection slot either.
+    let (sink, events) = recording_log();
+    let service = Service::start(
+        Arc::new(StaticInventory::with_count(1)),
+        None,
+        ServiceConfig {
+            handshake_timeout: Duration::from_millis(100),
+            ..test_config(scratch_socket())
+        },
+        sink,
+    )
+    .unwrap();
+    let mut holder = Client::ready(&service).await;
+    assert!(is_granted(&holder.acquire(want(1)).await));
+    let fit = pongs_that_fit();
+    let expiring = Acquire {
+        timeout_ms: 40,
+        ..want(1)
+    };
+    for (case, pings, request) in [
+        ("denied at once", fit, want(2)),
+        ("queued", fit, want(1)),
+        // The queued reply still fits.
+        ("denied after waiting", fit - 1, expiring),
+    ] {
+        events.lock().unwrap().clear();
+        let mut client = Client::ready(&service).await;
+        for _ in 0..pings {
+            client.send(Message::Ping).await;
+        }
+        client.send(request).await;
+        // Without this, it might have been dropped before its request.
+        eventually(|| lines_with(&events, " acquire ").len() == 1).await;
+        for _ in 0..600 {
+            if service.active_connections() == 1 {
+                break;
+            }
+            pause(5).await;
+        }
+        assert_eq!(service.active_connections(), 1, "{case}");
+        assert_eq!(service.with_scheduler(Scheduler::queue_size), 0, "{case}");
+    }
+}
+
 #[tokio::test]
 async fn refuses_to_replace_a_file_that_is_not_a_socket() {
     let path = scratch_socket();
