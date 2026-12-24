@@ -191,9 +191,10 @@ pub fn render(status: &StatusReply, processes: &ProcessView, refresh_seconds: u6
         .collect();
     // A hostile or confused daemon could report more held than exist.
     let stale = status.observing
-        && (status
-            .observation_age_ms
-            .is_none_or(|age| age > status.watch_unmanaged_ms)
+        && (status.allocation_paused
+            || status
+                .observation_age_ms
+                .is_none_or(|age| age > status.watch_unmanaged_ms)
             || !status.observation_error.is_empty());
     let free = if stale || status.truncated {
         "unknown".to_owned()
@@ -377,6 +378,28 @@ mod tests {
             ..StatusReply::default()
         };
         assert!(render(&truncated, &no_processes(), 1).contains("unknown free"));
+    }
+
+    #[test]
+    fn free_gpus_are_unknown_whenever_grants_are_paused() {
+        // A query can start early, after a reload, while the last sample
+        // is still fresh.
+        let paused = StatusReply {
+            device_count: 2,
+            observing: true,
+            watch_unmanaged_ms: 1000,
+            observation_age_ms: Some(12),
+            allocation_paused: true,
+            ..StatusReply::default()
+        };
+        let text = render(&paused, &no_processes(), 1);
+        assert!(text.contains("new grants paused."), "{text}");
+        assert!(text.contains("unknown free"), "{text}");
+        let resumed = StatusReply {
+            allocation_paused: false,
+            ..paused
+        };
+        assert!(render(&resumed, &no_processes(), 1).contains("2 free"));
     }
 
     #[test]

@@ -71,6 +71,8 @@ release's section.
     any file, through a symlink. The daemon now changes only its own socket,
     and otherwise refuses to start with
     `cannot chmod <path>: it was replaced after bind`.
+*   `gpudog dash` shows `unknown free` whenever it says that new grants are
+    paused. Right after a reload, for example, it could show a number.
 
 ## [0.0.2] - 2026-12-06
 
