@@ -515,6 +515,7 @@ async fn a_mismatched_hello_ack_is_not_accepted() {
 
 #[tokio::test]
 async fn malformed_grant_frames_release_a_retained_client_connection() {
+    use gpudog_core::protocol::{decode_frame, ProtocolError};
     use tokio::io::AsyncWriteExt;
 
     fn raw_grant(gpus: &[u32], uuids: &[&str]) -> Vec<u8> {
@@ -528,18 +529,30 @@ async fn malformed_grant_frames_release_a_retained_client_connection() {
             body.extend_from_slice(&(uuid.len() as u32).to_le_bytes());
             body.extend_from_slice(uuid.as_bytes());
         }
+        body.extend_from_slice(&0u64.to_le_bytes()); // hold_limit_ms
+        body.extend_from_slice(&0u64.to_le_bytes()); // idle_limit_ms
         let mut frame = (body.len() as u32).to_le_bytes().to_vec();
         frame.extend(body);
         frame
     }
 
-    let cases = [
-        raw_grant(&[], &[]),
-        raw_grant(&[0, 1], &["GPU-static-0", "GPU-static-0"]),
-        raw_grant(&[0, 1], &["GPU-static-0"]),
-        gpudog_core::protocol::encode(&Message::Pong).unwrap(),
+    // Each is refused for the reason it is here for, not as truncated.
+    let malformed = [
+        (raw_grant(&[], &[]), ProtocolError::ValueOutOfRange),
+        (
+            raw_grant(&[0, 1], &["GPU-static-0", "GPU-static-0"]),
+            ProtocolError::InvalidMessage,
+        ),
+        (
+            raw_grant(&[0, 1], &["GPU-static-0"]),
+            ProtocolError::InvalidMessage,
+        ),
     ];
-    for raw in cases {
+    for (raw, error) in &malformed {
+        assert_eq!(decode_frame(raw).unwrap_err(), *error);
+    }
+    let pong = gpudog_core::protocol::encode(&Message::Pong).unwrap();
+    for raw in malformed.into_iter().map(|(raw, _)| raw).chain([pong]) {
         let path = scratch_socket();
         let listener = tokio::net::UnixListener::bind(&path).unwrap();
         let peer = tokio::spawn(async move {
