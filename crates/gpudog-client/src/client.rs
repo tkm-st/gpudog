@@ -133,21 +133,33 @@ impl Client {
             let stream = UnixStream::connect(socket_path)
                 .await
                 .map_err(ClientError::Connect)?;
-            let mut client = Self {
+            Self {
                 line: Framed::new(stream, FrameCodec),
                 timeout,
                 state: ClientState::Ready,
-            };
-            client.line.send(Message::from(Hello::default())).await?;
-            match client.recv().await? {
-                Message::HelloAck(ack) if ack.version == PROTOCOL_VERSION => Ok(client),
-                _ => Err(ClientError::Unexpected(
-                    "daemon did not answer the handshake",
-                )),
             }
+            .handshake()
+            .await
         })
         .await
         .map_err(|_| ClientError::Unresponsive(timeout))?
+    }
+
+    async fn handshake(mut self) -> Result<Self, ClientError> {
+        if let Err(error) = self.line.send(Message::from(Hello::default())).await {
+            // Over a connection limit, the daemon answers and closes before
+            // it reads anything: its reason is already here.
+            return Err(match self.recv().await {
+                Err(denied @ ClientError::Denied { .. }) => denied,
+                _ => error.into(),
+            });
+        }
+        match self.recv().await? {
+            Message::HelloAck(ack) if ack.version == PROTOCOL_VERSION => Ok(self),
+            _ => Err(ClientError::Unexpected(
+                "daemon did not answer the handshake",
+            )),
+        }
     }
 
     /// The next message. A `Denied` is turned into an error here, since it

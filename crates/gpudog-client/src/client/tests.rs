@@ -493,6 +493,40 @@ async fn an_out_of_view_grant_closes_the_connection_even_if_client_is_retained()
 }
 
 #[tokio::test]
+async fn a_refusal_before_the_hello_is_reported_not_the_broken_pipe() {
+    // Over a connection limit, the daemon answers and closes at once.
+    let (stream, peer) = UnixStream::pair().unwrap();
+    let mut peer = Framed::new(peer, FrameCodec);
+    let refusal = Denied {
+        reason: DenyReason::INVALID_REQUEST,
+        detail: b"too many concurrent connections for this user".to_vec(),
+    };
+    peer.send(Message::from(refusal)).await.unwrap();
+    drop(peer);
+    let client = Client {
+        line: Framed::new(stream, FrameCodec),
+        timeout: REPLY_TIMEOUT,
+        state: ClientState::Ready,
+    };
+    let error = client.handshake().await.err().unwrap();
+    assert_eq!(
+        error.to_string(),
+        "invalid request: too many concurrent connections for this user"
+    );
+
+    // Without an answer, the failure to send is all there is to report.
+    let (stream, peer) = UnixStream::pair().unwrap();
+    drop(peer);
+    let client = Client {
+        line: Framed::new(stream, FrameCodec),
+        timeout: REPLY_TIMEOUT,
+        state: ClientState::Ready,
+    };
+    let error = client.handshake().await.err().unwrap();
+    assert!(matches!(error, ClientError::Transport(_)), "{error}");
+}
+
+#[tokio::test]
 async fn a_mismatched_hello_ack_is_not_accepted() {
     let path = scratch_socket();
     let listener = tokio::net::UnixListener::bind(&path).unwrap();
