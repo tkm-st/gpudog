@@ -9,9 +9,11 @@ site_dir = "site"
 extra_css = ["stylesheets/extra.css"]
 nav = [
   { "Home" = "index.md" },
-  { "Getting started" = "getting-started.md" },
-  { "Installation" = "installation.md" },
-  { "Concepts" = "concepts.md" },
+  { "Get started" = [
+    "getting-started.md",
+    "installation.md",
+    "concepts.md",
+  ] },
   { "User guide" = [
     "user-guide/run.md",
     "user-guide/health.md",
@@ -48,11 +50,14 @@ language = "en"
 icon.logo = "lucide/dog"
 features = [
   "content.code.copy",
+  "content.tabs.link",
   "navigation.footer",
   "navigation.indexes",
   "navigation.instant",
   "navigation.path",
   "navigation.sections",
+  "navigation.tabs",
+  "navigation.tabs.sticky",
   "navigation.top",
   "navigation.tracking",
   "search.highlight",
@@ -81,7 +86,13 @@ def_list = {}
 md_in_html = {}
 tables = {}
 toc.permalink = true
+pymdownx.blocks.html = {}
+pymdownx.blocks.tab.alternate_style = true
 pymdownx.details = {}
+pymdownx.emoji.emoji_index = "zensical.extensions.emoji.twemoji"
+pymdownx.emoji.emoji_generator = "zensical.extensions.emoji.to_svg"
 pymdownx.highlight = {}
 pymdownx.inlinehilite = {}
-pymdownx.superfences = {}
+pymdownx.superfences.custom_fences = [
+  { name = "mermaid", class = "mermaid", format = "pymdownx.superfences.fence_code_format" },
+]

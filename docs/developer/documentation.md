@@ -45,13 +45,35 @@ from the stylesheet) and the header logo (`lucide/dog`) are set in `zensical.tom
 Additional styling is in `docs/stylesheets/extra.css`, loaded through
 `extra_css`:
 
-*   a dark red header bar with white text, a matching search box and white
-    keyboard focus rings in both schemes (the red accent is too faint on the
-    bar);
-*   dark red link and active-navigation text in the light scheme, with
-    lighter reds in the dark scheme so they stay readable on slate;
-*   a red left bar on `h1` and a red underline on `h2`;
-*   bold, red sidebar section titles.
+*   black text, links, buttons and diagrams in the light scheme, and white
+    ones in the dark scheme;
+*   grey notes, while warnings keep the theme's colour so they stand out;
+*   a thin neutral line under `h2` and a shaded table header row;
+*   the centred introduction (`gd-hero`) and card widths of the home page.
+
+The top-level `nav` entries are the tabs under the header.
+
+## Components
+
+*   **Tabs** hold alternatives of which a reader needs one, such as Docker or
+    a package. Do not put headings that other pages link to inside them.
+*   **Cards** are a list inside `/// html | div.grid.cards`, used on the home
+    page.
+*   **Admonitions** (`!!! warning "Title"`) are for what readers must not
+    miss, one paragraph each.
+*   **Diagrams** are `mermaid` code blocks. The reader's browser downloads
+    Mermaid from a CDN, so the text must also make sense without them.
+
+Tabs and cards use the `///` block syntax, whose content is not indented, so
+markdownlint checks it like the rest of the page:
+
+```markdown
+/// tab | Docker
+
+Text and code blocks.
+
+///
+```
 
 ## Style
 

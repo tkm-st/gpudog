@@ -134,8 +134,12 @@ their reservations are lost. A newly started daemon grants nothing until its
 first GPU process observation succeeds, and it does not grant a GPU on which
 it observes a running process. A job that has its GPUs reserved but has not
 started using them yet (for example while it loads data) is invisible, so the
-new daemon may give the same GPUs to someone else. Restart the daemon only
-when the GPUs are idle, or when every running job is already using its GPUs.
+new daemon may give the same GPUs to someone else.
+
+!!! warning "When to restart"
+    Restart the daemon only when the GPUs are idle, or when every running job
+    is already using its GPUs.
+
 Automatic restarts after a crash (`Restart=on-failure` in the packaged unit,
 `--restart unless-stopped` for Docker) carry the same risk. Upgrading the
 Debian package does not restart the daemon for this reason; see

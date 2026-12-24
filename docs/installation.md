@@ -42,28 +42,35 @@ are not signed.
 
 Then install what you downloaded:
 
-*   **Daemon and client, on a Debian-based system.** The package enables
-    and starts the daemon, so read [Debian package](#debian-package) first;
-    everything there except building it (`cargo build`, `cargo deb`,
-    `third-party-licenses.py` and the release pipeline) applies to a
-    downloaded package too. Then:
+/// tab | Daemon and client (Debian package)
 
-    ```shell-session
-    $ sudo apt install ./gpudog_0.0.2-1_amd64.deb
-    ```
+For a Debian-based system. The package enables and starts the daemon, so
+read [Debian package](#debian-package) first;
+everything there except building it (`cargo build`, `cargo deb`,
+`third-party-licenses.py` and the release pipeline) applies to a
+downloaded package too. Then:
 
-*   **Client only**, for example next to a
-    [Docker daemon](#daemon-docker-image) or on a system without apt:
-    unpack the tarball in that directory and install `gpudog`:
+```shell-session
+$ sudo apt install ./gpudog_0.0.2-1_amd64.deb
+```
 
-    ```shell-session
-    $ tar -xzf gpudog-0.0.2-x86_64-linux-gnu.tar.gz
-    $ sudo install -m 0755 bin/gpudog /usr/local/bin/gpudog
-    ```
+///
 
-    The tarball has no systemd unit or configuration file, so it is not a
-    way to run the daemon: run `gpudogd` from the package or in
-    [Docker](#daemon-docker-image).
+/// tab | Client only (tarball)
+
+For example, next to a [Docker daemon](#daemon-docker-image) or on a system
+without apt. Unpack the tarball in that directory and install `gpudog`:
+
+```shell-session
+$ tar -xzf gpudog-0.0.2-x86_64-linux-gnu.tar.gz
+$ sudo install -m 0755 bin/gpudog /usr/local/bin/gpudog
+```
+
+The tarball has no systemd unit or configuration file, so it is not a
+way to run the daemon: run `gpudogd` from the package or in
+[Docker](#daemon-docker-image).
+
+///
 
 ## Daemon: Docker image
 
@@ -104,7 +111,9 @@ UID and GPU exposure requirements.
 
 ## Debian package
 
-Use the package instead of running a Docker daemon on the same socket.
+!!! warning "Not together with a Docker daemon"
+    Use the package instead of running a Docker daemon on the same socket.
+
 Package installation enables and starts the systemd service, and that
 service owns the lifecycle of `/run/gpudog`. For a Docker deployment,
 install only the client, from a
@@ -188,9 +197,12 @@ For a Docker daemon and native host clients, install only the exported
 
 ### Upgrading the package
 
-Before upgrading, check with `gpudog dash` who holds or waits for a GPU: after
-an upgrade that changes the protocol, the new `gpudog dash` cannot reach the
-running daemon. An upgrade may also ask about `/etc/gpudog/config.toml`; see
+!!! warning "Check who uses the GPUs first"
+    Before upgrading, check with `gpudog dash` who holds or waits for a GPU:
+    after an upgrade that changes the protocol, the new `gpudog dash` cannot
+    reach the running daemon.
+
+An upgrade may also ask about `/etc/gpudog/config.toml`; see
 [Debian package](#debian-package). To upgrade, install the newer package
 file the same way as the first one (the package is named `gpudog`):
 

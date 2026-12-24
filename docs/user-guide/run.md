@@ -105,9 +105,12 @@ You cannot choose a priority. The daemon serves users who use fewer GPUs
 first; see [The queue](../concepts.md#the-queue). `-p` is no longer an
 option, so a script that still passes it waits for and is granted GPUs as
 usual, then tries to run a command called `-p` and exits with status `127`;
-remove the option. A `gpudog run` inside
-another `gpudog run` that asks for the GPUs its parent holds waits until the
-parent ends, which never happens; give it `-t`, or do not nest them.
+remove the option.
+
+!!! warning "Nested `gpudog run`"
+    A `gpudog run` inside another `gpudog run` that asks for the GPUs its
+    parent holds waits until the parent ends, which never happens; give it
+    `-t`, or do not nest them.
 
 ## Hold limit
 

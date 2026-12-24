@@ -9,6 +9,17 @@ A reservation gives one process exclusive use of one or more whole GPUs. The
 client asks the daemon for GPUs over a Unix domain socket. When the daemon
 grants them, the client starts your process.
 
+```mermaid
+flowchart TD
+    request["gpudog run"]
+    request -- "impossible or over a limit" --> rejected["Rejected at once"]
+    request -- "GPUs available" --> running["Your process runs"]
+    request -- "GPUs not available" --> queue["Waits in the queue"]
+    queue -- "GPUs granted" --> running
+    queue -- "-t runs out" --> timeout["Ends without starting it"]
+    running -- "last process exits" --> released["GPUs released"]
+```
+
 The open socket connection is the reservation. The client keeps it open for as
 long as your process runs, and your process inherits it too. When the last
 holder of the connection exits, even after a crash or `SIGKILL`, the kernel

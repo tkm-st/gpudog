@@ -3,7 +3,9 @@
 You need the daemon, `gpudogd`, running once per machine, and the client,
 `gpudog`, on the path of every user.
 
-## Option A: Docker
+## Choose a method
+
+/// tab | Docker
 
 No image is published, so build it from a clone of the repository, then run
 it with access to every GPU and the socket directory shared with the host:
@@ -43,7 +45,9 @@ socket. Its maintainer scripts also enable and start a systemd daemon, which
 can conflict with Docker. The unit removes its runtime directory on stop;
 do not share that directory with an independently managed Docker daemon.
 
-## Option B: Debian package
+///
+
+/// tab | Debian package
 
 Use this option instead of the Docker daemon. The package ships `gpudog`,
 `gpudogd`, a commented-out `/etc/gpudog/config.toml`, and a systemd unit that
@@ -70,7 +74,9 @@ $ cargo build --locked --release --workspace
 $ cargo deb -p gpudogd --no-build
 ```
 
-## Option C: From source
+///
+
+/// tab | From source
 
 See [Building from source](../developer/building.md) for what the build
 needs. Then start the daemon as in
@@ -84,6 +90,8 @@ $ sudo install target/release/gpudog target/release/gpudogd /usr/local/bin/
 Remove these copies before you install the Debian package later
 (`sudo rm -f /usr/local/bin/gpudog /usr/local/bin/gpudogd`); they would come
 first in `PATH`.
+
+///
 
 ## Check the installation
 

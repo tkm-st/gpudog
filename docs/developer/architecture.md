@@ -13,6 +13,28 @@ docs/                  this documentation
 notes/                 design notes for maintainers
 ```
 
+## Overview
+
+```mermaid
+flowchart TD
+    job["User's command"]
+    client["gpudog run"]
+    cuda["CUDA driver"]
+    subgraph daemon["gpudogd"]
+        service["service"]
+        scheduler["scheduler"]
+        watcher["process_watcher"]
+    end
+    nvml["NVML and /proc"]
+    client -- "starts with granted UUIDs" --> job
+    client -- "reads visible GPUs" --> cuda
+    client <-- "Unix socket" --> service
+    job -. "inherits the socket" .-> service
+    service <--> scheduler
+    watcher -- "observed usage" --> service
+    watcher -- "reads" --> nvml
+```
+
 ## Modules
 
 The modules live in three library crates. `gpudog-core` (`protocol`,
@@ -51,6 +73,21 @@ connection that asked for it.** The client:
 3.  forks the user's command, leaving the socket open and inherited (not
     close-on-exec),
 4.  waits for the command and then closes the socket.
+
+```mermaid
+sequenceDiagram
+    participant C as gpudog run
+    participant D as gpudogd
+    participant J as User's command
+    C->>D: connect and handshake
+    C->>D: acquire
+    D-->>C: queued (if it has to wait)
+    D->>C: granted
+    C->>J: fork and exec, socket inherited
+    J-->>C: exits
+    C->>D: closes the socket
+    Note over D: End-of-file: GPUs released
+```
 
 When every copy of the descriptor is closed, the daemon sees end-of-file and
 releases the GPUs. A crash or `SIGKILL` therefore releases the GPUs with no

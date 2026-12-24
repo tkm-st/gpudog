@@ -6,8 +6,13 @@ run their commands through the client.
 ## 1. Start `gpudogd`
 
 The daemon manages every GPU, so run it as a container that can see all
-devices and that shares its socket directory with the host. Build the
-`gpudogd` image first; see [Installation](installation.md#daemon-docker-image).
+devices and that shares its socket directory with the host. On a machine
+without Docker, run the binary directly as root.
+
+/// tab | Docker
+
+Build the `gpudogd` image first; see
+[Installation](installation.md#daemon-docker-image).
 
 ```shell-session
 $ docker run -d --name gpudogd --restart unless-stopped --pid=host --userns=host --gpus all \
@@ -17,20 +22,27 @@ $ docker run -d --name gpudogd --restart unless-stopped --pid=host --userns=host
 
 `--restart unless-stopped` starts the daemon again after a reboot. A rootful
 Docker engine creates `/run/gpudog` on the host, owned by root with mode
-`0755`, whenever it is missing. If your engine does not (for example with
-user namespace remapping enabled), add the line
-`d /run/gpudog 0755 root root -` in `/etc/tmpfiles.d/gpudog.conf`,
-which recreates it at every boot. The directory must be owned by root and
-must not be writable by group or others; the daemon refuses to
-start otherwise (see [Security model](administration/security.md)).
+`0755`, whenever it is missing.
 
-On a machine without Docker, run the binary directly as root. It creates
-`/run/gpudog` itself when the directory is missing, for example after a
-reboot:
+!!! note "If your engine does not create the directory"
+    For example with user namespace remapping enabled, add the line
+    `d /run/gpudog 0755 root root -` in `/etc/tmpfiles.d/gpudog.conf`,
+    which recreates it at every boot. The directory must be owned by root and
+    must not be writable by group or others; the daemon refuses to
+    start otherwise (see [Security model](administration/security.md)).
+
+///
+
+/// tab | Without Docker
+
+The daemon creates `/run/gpudog` itself when the directory is missing, for
+example after a reboot:
 
 ```shell-session
 $ sudo gpudogd --socket /run/gpudog/gpudogd.sock
 ```
+
+///
 
 See [Running the daemon](administration/daemon.md) for all options.
 
