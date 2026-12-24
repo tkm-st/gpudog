@@ -66,7 +66,8 @@ in the queue, `gpudog run` waits as long as `--timeout` allows; see
 | `no such configuration file: ...` | The file given with `--config` does not exist. |
 | `no configuration file at /etc/gpudog/config.toml; using the defaults` (warning) | Expected when you use the defaults. To silence it, create the file (an empty file is valid), or in Docker mount `/etc/gpudog` with `-v /etc/gpudog:/etc/gpudog:ro`. |
 | `max_connections must be at least 1` and similar | Fix the value in `config.toml`. See [Configuration](administration/configuration.md). |
-| `cannot enumerate GPUs: ...` | The NVIDIA driver (CUDA or NVML) is not available. Check `--gpus all` and the NVIDIA Container Toolkit; see [CUDA driver or MIG inspection errors](#cuda-driver-or-mig-inspection-errors). |
+| `cannot enumerate GPUs: no GPUs are visible in this CUDA environment` | The daemon sees no GPU. Check its `CUDA_VISIBLE_DEVICES`, and `--gpus all` with Docker. At boot, the driver may not be ready yet: the systemd service tries again every 10 seconds. |
+| `cannot enumerate GPUs: ...` (other reasons) | The NVIDIA driver (CUDA or NVML) is not available. Check `--gpus all` and the NVIDIA Container Toolkit; see [CUDA driver or MIG inspection errors](#cuda-driver-or-mig-inspection-errors). |
 
 ## `configuration reload failed; keeping the previous configuration: ...`
 

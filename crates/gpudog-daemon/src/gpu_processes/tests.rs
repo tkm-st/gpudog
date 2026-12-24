@@ -456,13 +456,43 @@ fn a_missing_figure_is_idle_only_for_a_video_engine_the_gpu_lacks() {
     }
 }
 
+/// What the next query, `elapsed` after one that read a sample stamped with
+/// its own time, asks NVML for newer samples than, in milliseconds after
+/// that time, when the system clock moved by `moved` ms meanwhile.
+fn since_after(elapsed: u64, moved: i64) -> Option<u64> {
+    const START: u64 = 10_000_000;
+    let system = |ms: u64| UNIX_EPOCH + Duration::from_millis(ms);
+    let start = Instant::now();
+    let mut read = SamplesRead::default();
+    read.start_query(start, system(START));
+    read.record("GPU-a", START * 1000, system(START));
+    read.start_query(
+        start + Duration::from_millis(elapsed),
+        system(START.checked_add_signed(moved).unwrap()),
+    );
+    read.newest.get("GPU-a").map(|micros| micros / 1000 - START)
+}
+
 #[test]
-fn a_clock_set_back_does_not_hide_new_samples() {
-    let now = UNIX_EPOCH + std::time::Duration::from_micros(5_000_000);
-    assert_eq!(samples_since(None, now), None);
-    assert_eq!(samples_since(Some(4_000_000), now), Some(4_000_000));
-    // NVML would answer that nothing is newer, which counts as 0%.
-    assert_eq!(samples_since(Some(6_000_000), now), None);
+fn only_a_clock_set_back_makes_all_samples_be_read_again() {
+    for moved in [1000, 990, 3_600_000] {
+        assert_eq!(since_after(1000, moved), Some(0), "{moved}");
+    }
+    // Set back by an hour, by less than has passed since, and by almost as
+    // much after a long time without samples.
+    for (elapsed, moved) in [(1000, -3_600_000), (1000, 200), (60_000, 500), (10, -1)] {
+        assert_eq!(since_after(elapsed, moved), None, "{elapsed} {moved}");
+    }
+}
+
+#[test]
+fn a_sample_from_before_the_clock_was_set_back_is_not_resumed_from() {
+    let mut read = SamplesRead::default();
+    let now = UNIX_EPOCH + Duration::from_secs(5);
+    read.record("GPU-a", 6_000_000, now);
+    assert_eq!(read.newest.get("GPU-a"), None);
+    read.record("GPU-a", 5_000_000, now);
+    assert_eq!(read.newest.get("GPU-a"), Some(&5_000_000));
 }
 
 #[test]

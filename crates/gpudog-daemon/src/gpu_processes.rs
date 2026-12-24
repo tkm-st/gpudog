@@ -10,8 +10,8 @@
 use std::collections::{BTreeMap, HashMap};
 use std::io::Read;
 use std::path::PathBuf;
-use std::sync::Mutex;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use nvml_wrapper::enums::device::UsedGpuMemory;
 use nvml_wrapper::error::NvmlError as RawNvmlError;
@@ -50,9 +50,7 @@ pub trait GpuProcessSource: Send + Sync {
 pub struct NvmlProcessSource {
     nvml: Nvml,
     selected: Option<Vec<String>>,
-    /// Per GPU UUID, the newest utilization sample already read, so each
-    /// query reads only the samples taken since the previous one.
-    last_sample: Mutex<HashMap<String, u64>>,
+    samples_read: Mutex<SamplesRead>,
 }
 
 /// Highest utilization per pid in one utilization query (the busiest of
@@ -64,13 +62,48 @@ struct Utilization {
     newest: Option<u64>,
 }
 
-/// The timestamp to ask for newer samples than, given the newest one read.
-/// NVML stamps them with the system clock (microseconds). If that was set
-/// back, new samples look older than `last`: NVML would leave them out, and
-/// a busy process would count as idle. `None` then asks for all it still has.
-fn samples_since(last: Option<u64>, now: SystemTime) -> Option<u64> {
-    let now = now.duration_since(UNIX_EPOCH).map_or(0, |t| t.as_micros());
-    last.filter(|&last| u128::from(last) <= now)
+/// A system clock that fell behind by less than this since the previous
+/// query was adjusted gradually, or read a little later, not set back.
+const CLOCK_TOLERANCE: Duration = Duration::from_millis(100);
+
+/// Which utilization samples were read already, so that each query reads
+/// only newer ones.
+///
+/// NVML stamps samples with the system clock. After that is set back, new
+/// samples look older than those already read: NVML would leave them out,
+/// and a busy process would count as idle.
+#[derive(Default)]
+struct SamplesRead {
+    queried: Option<(Instant, SystemTime)>,
+    /// Per GPU UUID, the timestamp (microseconds) of the newest one.
+    newest: HashMap<String, u64>,
+}
+
+impl SamplesRead {
+    /// Starts a query. If the system clock was set back since the previous
+    /// one, forgets what was read, so that all samples NVML has are read.
+    fn start_query(&mut self, now: Instant, system: SystemTime) {
+        let set_back = self.queried.is_some_and(|(then, system_then)| {
+            system.duration_since(system_then).map_or(true, |passed| {
+                passed + CLOCK_TOLERANCE < now.saturating_duration_since(then)
+            })
+        });
+        if set_back {
+            self.newest.clear();
+        }
+        self.queried = Some((now, system));
+    }
+
+    /// Remembers `newest` for the next query, unless it lies in the future:
+    /// then it is from before the clock was set back.
+    fn record(&mut self, uuid: &str, newest: u64, system: SystemTime) {
+        let micros = system
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |passed| passed.as_micros());
+        if u128::from(newest) <= micros {
+            self.newest.insert(uuid.to_owned(), newest);
+        }
+    }
 }
 
 /// Reads one `nvmlDeviceGetProcessUtilization` result. NVML lists only
@@ -128,7 +161,7 @@ impl NvmlProcessSource {
         Ok(Self {
             nvml: load_nvml()?,
             selected: None,
-            last_sample: Mutex::default(),
+            samples_read: Mutex::default(),
         })
     }
 
@@ -136,7 +169,7 @@ impl NvmlProcessSource {
         Ok(Self {
             nvml: load_nvml()?,
             selected: Some(uuids),
-            last_sample: Mutex::default(),
+            samples_read: Mutex::default(),
         })
     }
 }
@@ -158,6 +191,11 @@ impl NvmlProcessSource {
                 .device_count()
                 .map_err(|e| NvmlError(format!("nvmlDeviceGetCount failed: {e}")))?,
         };
+        let mut samples_read = self
+            .samples_read
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        samples_read.start_query(Instant::now(), SystemTime::now());
         let mut found: Vec<GpuProcess> = Vec::new();
         for index in 0..count {
             // Errors name what was asked for: the UUID, or NVML's index.
@@ -204,12 +242,7 @@ impl NvmlProcessSource {
                     )))
                 }
             };
-            let last = self
-                .last_sample
-                .lock()
-                .ok()
-                .and_then(|last| last.get(&uuid).copied());
-            let since = samples_since(last, SystemTime::now());
+            let since = samples_read.newest.get(&uuid).copied();
             let usage = utilization(
                 device.process_utilization_stats(since),
                 || {
@@ -225,8 +258,8 @@ impl NvmlProcessSource {
                     )
                 },
             );
-            if let (Some(newest), Ok(mut last)) = (usage.newest, self.last_sample.lock()) {
-                last.insert(uuid.clone(), newest);
+            if let Some(newest) = usage.newest {
+                samples_read.record(&uuid, newest, SystemTime::now());
             }
             let percent = |pid: u32| {
                 usage
