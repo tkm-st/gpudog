@@ -413,16 +413,20 @@ fn sample(pid: u32, timestamp: u64, sm_util: u32) -> ProcessUtilizationSample {
 
 #[test]
 fn utilization_keeps_each_processes_peak_and_the_newest_sample() {
-    let usage = utilization(Ok(vec![
-        sample(10, 5, 30),
-        sample(10, 9, 70),
-        sample(11, 7, 400),
-        sample(10, 8, 20),
-        ProcessUtilizationSample {
-            dec_util: 85,
-            ..sample(12, 4, 0)
-        },
-    ]));
+    let usage = utilization(
+        Ok(vec![
+            sample(10, 5, 30),
+            sample(10, 9, 70),
+            sample(11, 7, 400),
+            sample(10, 8, 20),
+            ProcessUtilizationSample {
+                dec_util: 85,
+                ..sample(12, 4, 0)
+            },
+        ]),
+        || false,
+        || false,
+    );
     assert_eq!(usage.newest, Some(9));
     assert_eq!(
         usage.peaks,
@@ -431,24 +435,31 @@ fn utilization_keeps_each_processes_peak_and_the_newest_sample() {
 }
 
 #[test]
-fn a_missing_video_engine_does_not_look_busy() {
-    let missing = ProcessUtilizationSample {
+fn a_missing_figure_is_idle_only_for_a_video_engine_the_gpu_lacks() {
+    let no_encoder_figure = ProcessUtilizationSample {
         enc_util: u32::MAX,
-        dec_util: u32::MAX,
         ..sample(10, 1, 0)
     };
-    // Without a figure for compute, the process may be busy.
-    let unknown = sample(11, 1, u32::MAX);
-    assert_eq!(
-        utilization(Ok(vec![missing, unknown])).peaks,
-        Some(HashMap::from([(10, 0), (11, 100)]))
-    );
+    let no_decoder_figure = ProcessUtilizationSample {
+        dec_util: u32::MAX,
+        ..sample(11, 1, 0)
+    };
+    let no_compute_figure = sample(12, 1, u32::MAX);
+    let samples = vec![no_encoder_figure, no_decoder_figure, no_compute_figure];
+    for (no_encoder, no_decoder, encoding, decoding) in
+        [(true, false, 0, 100), (false, true, 100, 0)]
+    {
+        assert_eq!(
+            utilization(Ok(samples.clone()), || no_encoder, || no_decoder).peaks,
+            Some(HashMap::from([(10, encoding), (11, decoding), (12, 100)]))
+        );
+    }
 }
 
 #[test]
 fn no_samples_mean_every_process_was_at_zero() {
     for result in [Ok(vec![]), Err(RawNvmlError::NotFound)] {
-        let usage = utilization(result);
+        let usage = utilization(result, || false, || false);
         assert_eq!(usage.peaks, Some(HashMap::new()));
         assert_eq!(usage.newest, None);
     }
@@ -457,7 +468,7 @@ fn no_samples_mean_every_process_was_at_zero() {
 #[test]
 fn unsupported_utilization_is_unknown() {
     assert_eq!(
-        utilization(Err(RawNvmlError::NotSupported)),
+        utilization(Err(RawNvmlError::NotSupported), || false, || false),
         Utilization::default()
     );
 }

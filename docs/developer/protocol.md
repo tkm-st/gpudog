@@ -184,7 +184,8 @@ client                              daemon
 *   The first message must be `hello`.
 *   After the handshake the client may send `ping` and `status` any number of
     times. Each `acquire` ends this phase; one connection holds at most one
-    reservation.
+    reservation. While waiting or holding GPUs, it may still send `ping`, but
+    nothing else.
 *   Each message before the reservation is granted or queued must arrive
     within `handshake_timeout_ms`, or the daemon closes the connection. The
     same limit applies to sending each reply until then, and to sending

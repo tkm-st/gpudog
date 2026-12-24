@@ -7,6 +7,7 @@
 //! regardless of classification. Dash consumes daemon snapshots; clients
 //! never query their own unrelated NVML/procfs process view.
 
+use std::cell::LazyCell;
 use std::collections::{BTreeMap, HashMap};
 use std::io::Read;
 use std::path::PathBuf;
@@ -67,24 +68,34 @@ struct Utilization {
 /// processes that used the GPU during the period and answers `NotFound`
 /// when none did, so a missing process ran at 0%. Any other error means
 /// the figure is unknown, and the caller falls back to whether a process is
-/// there at all. Values above 100 are clamped: this is driver input.
-fn utilization(result: Result<Vec<ProcessUtilizationSample>, RawNvmlError>) -> Utilization {
+/// there at all. Values above 100 are clamped: this is driver input, and
+/// `u32::MAX` (NVML_VALUE_NOT_AVAILABLE) means that a figure is missing, so
+/// the process may be busy. Only a video engine the GPU does not have, which
+/// `no_encoder` and `no_decoder` tell, is surely not in use.
+fn utilization(
+    result: Result<Vec<ProcessUtilizationSample>, RawNvmlError>,
+    no_encoder: impl Fn() -> bool,
+    no_decoder: impl Fn() -> bool,
+) -> Utilization {
     match result {
         Ok(samples) => {
             let mut peaks = HashMap::new();
             for sample in &samples {
                 let peak = peaks.entry(sample.pid).or_insert(0);
-                // NVML's NVML_VALUE_NOT_AVAILABLE. A GPU without a video
-                // engine has no work on it; compute or memory without a
-                // figure may be busy, so there it is clamped to 100 below.
-                let video = |percent| if percent == u32::MAX { 0 } else { percent };
+                let video = |percent, absent: &dyn Fn() -> bool| {
+                    if percent == u32::MAX && absent() {
+                        0
+                    } else {
+                        percent
+                    }
+                };
                 // Compute, memory, encoder or decoder: a job busy with any
                 // of them is not idle.
                 let busiest = sample
                     .sm_util
                     .max(sample.mem_util)
-                    .max(video(sample.enc_util))
-                    .max(video(sample.dec_util));
+                    .max(video(sample.enc_util, &no_encoder))
+                    .max(video(sample.dec_util, &no_decoder));
                 *peak = busiest.min(100).max(*peak);
             }
             Utilization {
@@ -186,7 +197,24 @@ impl NvmlProcessSource {
                 .lock()
                 .ok()
                 .and_then(|last| last.get(&uuid).copied());
-            let usage = utilization(device.process_utilization_stats(since));
+            // Asked only if a figure is missing, and once per observation.
+            let no_encoder = LazyCell::new(|| {
+                matches!(
+                    device.encoder_utilization(),
+                    Err(RawNvmlError::NotSupported)
+                )
+            });
+            let no_decoder = LazyCell::new(|| {
+                matches!(
+                    device.decoder_utilization(),
+                    Err(RawNvmlError::NotSupported)
+                )
+            });
+            let usage = utilization(
+                device.process_utilization_stats(since),
+                || *no_encoder,
+                || *no_decoder,
+            );
             if let (Some(newest), Ok(mut last)) = (usage.newest, self.last_sample.lock()) {
                 last.insert(uuid.clone(), newest);
             }

@@ -77,14 +77,14 @@ release's section.
     or queued reply cannot be sent within `handshake_timeout_ms` because the
     client left earlier replies unread. Such a client could keep a connection
     slot for as long as it liked.
-*   A video encoder or decoder for which NVML has no figure no longer counts
-    as 100% busy, which would keep `idle_stop_ms` from ever stopping a job on
-    that GPU.
-*   At a hold or idle limit, `gpudog run` also stops the processes of a
-    command whose name is not UTF-8, and those with such a name.
+*   A video encoder or decoder that a GPU does not have no longer counts as
+    100% busy when NVML reports it as not available. That could keep
+    `idle_stop_ms` from stopping a job with an idle process on that GPU.
+*   At a hold or idle limit, `gpudog run` also stops the command's
+    descendants when the command or one of them has a name that is not UTF-8.
 *   The log line for a protocol violation by a waiting client starts with
-    `uid=... gid=... pid=...` like any other, instead of
-    `protocol violation from a queued client`. Transport errors of waiting
+    `uid=... gid=... pid=... protocol violation:` like any other, instead of
+    `protocol violation from a queued client:`. Transport errors of waiting
     clients are now logged too.
 *   `gpudog health` exits with `0` when the daemon responds, even if its
     output is closed. It panicked with status `101`.

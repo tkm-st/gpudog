@@ -986,18 +986,28 @@ async fn the_hold_limit_stops_children_of_a_command_whose_name_is_not_utf8() {
     if runner_ignores(Signal::SIGTERM) {
         return;
     }
-    let service = start_holding_for(300);
+    // Long enough for the shell to write the pid file first, on a busy runner.
+    let service = start_holding_for(1500);
     let directory = scratch_socket().with_extension("names");
     std::fs::create_dir(&directory).unwrap();
     let shell = directory.join(OsStr::from_bytes(b"caf\xe9"));
     std::os::unix::fs::symlink("/bin/sh", &shell).unwrap();
+    // The child has such a name too, and starts one that has not.
+    let pid_file = directory.join("pid");
     let mut command = run_on(&service, &[], &[]);
-    command.arg(&shell).args(["-c", "sleep 30 & wait"]);
+    command.arg(&shell).args([
+        "-c",
+        "\"$0\" -c 'sleep 30 & echo $! > \"$0\"; wait' \"$1\" & wait",
+    ]);
+    command.arg(&shell).arg(&pid_file);
     let started = std::time::Instant::now();
     let result = output(command).await;
     // A surviving `sleep 30` would hold the pipes for 30 s.
-    assert!(started.elapsed() < Duration::from_secs(10));
+    assert!(started.elapsed() < Duration::from_secs(15));
     assert_eq!(result.code, Some(143), "{}", result.stderr);
+    let sleeper = std::fs::read_to_string(&pid_file).unwrap();
+    let sleeper: i32 = sleeper.trim().parse().unwrap();
+    eventually(|| !is_running(sleeper)).await;
     std::fs::remove_dir_all(&directory).unwrap();
 }
 
