@@ -133,6 +133,13 @@ impl NvmlInventory {
     /// device as a slot, and `devices` only marks slots managed.
     pub fn probe() -> Result<Self, NvmlError> {
         let visible = VisibleDevices::probe().map_err(|e| NvmlError(e.0))?;
+        // The list is read only once: starting without a GPU, for example
+        // before the driver is ready, would refuse every request for good.
+        if visible.uuids().is_empty() {
+            return Err(NvmlError(
+                "no GPUs are visible in this CUDA environment".into(),
+            ));
+        }
         Self::enumerate(load_nvml()?, visible.uuids())
     }
 

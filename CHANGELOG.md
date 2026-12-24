@@ -88,6 +88,15 @@ release's section.
     clients are now logged too.
 *   `gpudog health` exits with `0` when the daemon responds, even if its
     output is closed. It panicked with status `101`.
+*   `gpudogd` refuses to start when it sees no GPU, with
+    `cannot enumerate GPUs: no GPUs are visible in this CUDA environment`, so
+    that systemd tries again. It started with 0 GPUs and refused every
+    request until it was restarted.
+*   A `gpudog` command refused because of a connection limit always prints
+    the reason. It sometimes printed
+    `cannot reach gpudogd at <path>: Broken pipe (os error 32)`.
+*   With `idle_stop_ms`, setting the system clock back no longer makes busy
+    GPUs look idle, which could stop their jobs.
 
 ## [0.0.2] - 2026-12-06
 

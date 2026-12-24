@@ -87,6 +87,27 @@ async fn configured_uuid_outside_cuda_view_prevents_startup() {
 }
 
 #[tokio::test]
+async fn no_visible_gpu_prevents_startup() {
+    // A driver that is not ready yet, and restrictions that leave nothing.
+    for (name, value) in [
+        ("MOCK_CUDA_NO_DEVICE", "1"),
+        ("CUDA_VISIBLE_DEVICES", ""),
+        ("CUDA_VISIBLE_DEVICES", "99"),
+    ] {
+        let root = scratch();
+        let mut command = daemon(&root, "");
+        command.env(name, value);
+        let stderr = refused(command).await;
+        assert!(
+            stderr.contains("cannot enumerate GPUs: no GPUs are visible in this CUDA environment"),
+            "{name}={value}: {stderr}"
+        );
+        assert!(!root.join("d.sock").exists());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+}
+
+#[tokio::test]
 async fn mig_enabled_or_unobservable_devices_prevent_startup() {
     for flag in ["MOCK_MIG_ENABLED", "MOCK_MIG_FAILURE"] {
         let root = scratch();

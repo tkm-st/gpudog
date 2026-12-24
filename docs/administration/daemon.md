@@ -90,6 +90,10 @@ At startup the daemon:
     `cannot enumerate GPUs: CUDA device count exceeds the supported range`
     (prefixed with `gpudogd: error:` outside the journal).
     Narrow its view with `CUDA_VISIBLE_DEVICES` (or Docker `--gpus`).
+    With none visible, for example because the driver is not ready yet, it
+    refuses to start with
+    `cannot enumerate GPUs: no GPUs are visible in this CUDA environment`.
+    The systemd service then tries again every 10 seconds.
 4.  Creates the socket directory with mode `0755` if it is missing, and logs
     `created socket directory <path>`. Under a parent that fails the same check
     (for example one others can write to), it leaves the mode as the daemon's umask
