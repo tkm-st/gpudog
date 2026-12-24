@@ -35,8 +35,9 @@ relies on a few cargo-deb behaviours that are easy to break.
 ### Service
 
 *   `tokio::select!` (biased toward the wakeup) races the outcome against
-    writing `Queued` and peer closure. If those end first, an outcome sent
-    meanwhile is still taken, so that a grant is always logged.
+    the connection: `Queued` not written in time, or the peer closing. An
+    outcome sent just as the connection side ends is still taken: kept after
+    a timeout, only logged if the peer is gone.
 *   Each queued session gets a `oneshot` registered under the same `Mutex`
     as `scheduler.submit`. A value sent before the receiver is awaited is
     kept, so there is no cancel-before-wait window.

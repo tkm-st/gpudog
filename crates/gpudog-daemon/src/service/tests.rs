@@ -2381,6 +2381,41 @@ async fn a_grant_behind_an_unread_queued_reply_is_logged_and_kept() {
 }
 
 #[tokio::test]
+async fn a_grant_made_as_the_wait_ends_is_kept_only_if_the_peer_is_still_there() {
+    let grant = || Reply::Granted {
+        gpus: vec![0],
+        uuids: uuids(&["GPU-static-0"]),
+        hold_limit_ms: 0,
+        idle_limit_ms: 0,
+    };
+    let granted_as = |ended| {
+        let (waiter, wakeup) = oneshot::channel();
+        outcome_or_end(wakeup, async move {
+            assert!(waiter.send(grant()).is_ok());
+            ended
+        })
+    };
+    // The queued reply timed out, but the client still has its connection.
+    assert!(matches!(
+        granted_as(Err(SessionError::HandshakeTimeout)).await,
+        Ok((Reply::Granted { .. }, None))
+    ));
+    // It hung up: the grant is returned to be logged, and the session ends.
+    assert!(matches!(
+        granted_as(Ok(())).await,
+        Ok((Reply::Granted { .. }, Some(Ok(()))))
+    ));
+    // A grant made too late is refused, so that `State::pump` reclaims it.
+    let (waiter, wakeup) = oneshot::channel();
+    let timed_out = async { Err(SessionError::HandshakeTimeout) };
+    assert!(matches!(
+        outcome_or_end(wakeup, timed_out).await,
+        Err(Err(SessionError::HandshakeTimeout))
+    ));
+    assert!(waiter.send(grant()).is_err());
+}
+
+#[tokio::test]
 async fn a_holder_that_leaves_before_its_limit_is_not_reported_overdue() {
     let (sink, events) = recording_log();
     // Well above the time the daemon takes to see the client go, even when
@@ -2631,8 +2666,7 @@ async fn an_unread_idle_stop_does_not_delay_the_overdue_line() {
     service.reconfigure(&config, None).unwrap();
     let mut holder = hold_gpu_zero(&service).await;
     // Busy until the socket is full, or the idle stop might still fit.
-    let me = std::process::id();
-    *source.lock().unwrap() = Ok(vec![on_gpu_zero(me, Some(50))]);
+    *source.lock().unwrap() = Ok(vec![on_gpu_zero(std::process::id(), Some(50))]);
     let pings = pongs_that_fit() + 1;
     for _ in 0..pings {
         holder.send(Message::Ping).await;

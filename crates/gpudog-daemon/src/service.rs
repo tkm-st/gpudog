@@ -18,6 +18,7 @@
 
 use std::collections::HashMap;
 use std::convert::Infallible;
+use std::future::Future;
 use std::io;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
@@ -2032,7 +2033,7 @@ async fn handle_acquire(
 
     let (outcome, ended) = match wakeup {
         None => (outcome, None),
-        Some(mut wakeup) => {
+        Some(wakeup) => {
             feed(line, to_message(outcome)).await?;
             let waiting = async {
                 tokio::time::timeout(timeout, flush(line))
@@ -2040,28 +2041,9 @@ async fn handle_acquire(
                     .map_err(|_| SessionError::HandshakeTimeout)??;
                 await_peer_close(line).await
             };
-            // Whichever finishes first ends the other. The outcome does not
-            // wait for the queued reply to be read: a grant holds GPUs from
-            // the moment it is made.
-            tokio::select! {
-                biased;
-                delivered = &mut wakeup => match delivered {
-                    Ok(outcome) => (outcome, None),
-                    // The waiter was removed: the session is unwinding.
-                    Err(_) => return Ok(()),
-                },
-                ended = waiting => {
-                    wakeup.close();
-                    match (wakeup.try_recv(), ended) {
-                        // Still connected: an outcome that arrived meanwhile
-                        // counts as if it had come first.
-                        (Ok(outcome), Err(SessionError::HandshakeTimeout)) => (outcome, None),
-                        // The peer is gone or broke the protocol: the guard
-                        // releases, after the outcome is logged below.
-                        (Ok(outcome), ended) => (outcome, Some(ended)),
-                        (Err(_), ended) => return ended,
-                    }
-                }
+            match outcome_or_end(wakeup, waiting).await {
+                Ok(decided) => decided,
+                Err(ended) => return ended,
             }
         }
     };
@@ -2128,6 +2110,36 @@ async fn handle_acquire(
         // Nothing is held: a client that does not read this only pins a
         // connection slot.
         write_within(timeout, line, to_message(outcome)).await
+    }
+}
+
+/// Waits for the outcome of a queued request on `wakeup`, or for `waiting`,
+/// its connection, to end; whichever finishes first ends the other. The
+/// outcome does not wait for the queued reply to be read: a grant holds GPUs
+/// from the moment it is made.
+///
+/// Returns the outcome, with how the session ended if it has to end once the
+/// outcome is logged, or only how it ended if there is no outcome.
+async fn outcome_or_end(
+    mut wakeup: oneshot::Receiver<Reply>,
+    waiting: impl Future<Output = Result<(), SessionError>>,
+) -> Result<(Reply, Option<Result<(), SessionError>>), Result<(), SessionError>> {
+    tokio::select! {
+        biased;
+        // An error means that the waiter was removed: the session is
+        // unwinding.
+        delivered = &mut wakeup => delivered.map(|outcome| (outcome, None)).map_err(|_| Ok(())),
+        ended = waiting => {
+            wakeup.close();
+            match (wakeup.try_recv(), ended) {
+                // Still connected: an outcome that arrived meanwhile counts
+                // as if it had come first.
+                (Ok(outcome), Err(SessionError::HandshakeTimeout)) => Ok((outcome, None)),
+                // The peer is gone or broke the protocol: the guard releases.
+                (Ok(outcome), ended) => Ok((outcome, Some(ended))),
+                (Err(_), ended) => Err(ended),
+            }
+        }
     }
 }
 
