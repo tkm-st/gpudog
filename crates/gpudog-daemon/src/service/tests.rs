@@ -2306,6 +2306,116 @@ async fn a_reservation_past_its_hold_limit_is_logged_once_and_kept() {
 }
 
 #[tokio::test]
+async fn a_holder_that_never_reads_is_still_reported_overdue() {
+    let (sink, events) = recording_log();
+    let service = start_holding_for(1, 300, sink);
+    let mut client = Client::ready(&service).await;
+    assert!(is_granted(&client.acquire(want(1)).await));
+    let pings = pongs_that_fit() + 1;
+    for _ in 0..pings {
+        client.send(Message::Ping).await;
+    }
+    let overdue = || lines_with(&events, "after its hold limit of 300 ms").len();
+    eventually(|| overdue() == 1).await;
+    assert_eq!(service.with_scheduler(Scheduler::free_device_count), 0);
+    // The reply that did not fit was only delayed.
+    for _ in 0..pings {
+        assert_eq!(client.recv().await, Some(Message::Pong));
+    }
+    client.send(Message::Ping).await;
+    assert_eq!(client.recv().await, Some(Message::Pong));
+    assert_eq!(overdue(), 1);
+}
+
+#[tokio::test]
+async fn a_grant_behind_an_unread_queued_reply_is_logged_and_kept() {
+    let (sink, events) = recording_log();
+    let service = Service::start(
+        Arc::new(StaticInventory::with_count(1)),
+        None,
+        ServiceConfig {
+            handshake_timeout: Duration::from_millis(500),
+            max_hold_ms: 50,
+            ..test_config(scratch_socket())
+        },
+        sink,
+    )
+    .unwrap();
+    let mut holder = Client::ready(&service).await;
+    assert!(is_granted(&holder.acquire(want(1)).await));
+    // Past the burst, only a grant puts the request in the log.
+    for _ in 0..LOGGED_REQUESTS {
+        let mut client = Client::ready(&service).await;
+        assert!(deny_reason(&client.acquire(want(2)).await).is_some());
+    }
+
+    let mut waiter = Client::ready(&service).await;
+    let pings = pongs_that_fit();
+    for _ in 0..pings {
+        waiter.send(Message::Ping).await;
+    }
+    waiter
+        .send(Acquire {
+            command: b"unread".to_vec(),
+            ..want(1)
+        })
+        .await;
+    eventually(|| service.with_scheduler(Scheduler::queue_size) == 1).await;
+    let overdue = || lines_with(&events, "after its hold limit of 50 ms").len();
+    eventually(|| overdue() == 1).await;
+    drop(holder);
+    eventually(|| lines_with(&events, " granted gpus=").len() == 2).await;
+    assert_eq!(lines_with(&events, " command=unread").len(), 1);
+    eventually(|| overdue() == 2).await;
+
+    // The time limit on the queued reply does not end the reservation.
+    pause(700).await;
+    assert_eq!(service.with_scheduler(Scheduler::free_device_count), 0);
+    for _ in 0..pings {
+        assert_eq!(waiter.recv().await, Some(Message::Pong));
+    }
+    assert!(is_queued(&waiter.recv().await));
+    assert!(is_granted(&waiter.recv().await));
+    drop(waiter);
+    eventually(|| lines_with(&events, "released its reservation").len() == 2).await;
+}
+
+#[tokio::test]
+async fn a_grant_made_as_the_wait_ends_is_kept_only_if_the_peer_is_still_there() {
+    let grant = || Reply::Granted {
+        gpus: vec![0],
+        uuids: uuids(&["GPU-static-0"]),
+        hold_limit_ms: 0,
+        idle_limit_ms: 0,
+    };
+    let granted_as = |ended| {
+        let (waiter, wakeup) = oneshot::channel();
+        outcome_or_end(wakeup, async move {
+            assert!(waiter.send(grant()).is_ok());
+            ended
+        })
+    };
+    // The queued reply timed out, but the client still has its connection.
+    assert!(matches!(
+        granted_as(Err(SessionError::HandshakeTimeout)).await,
+        Ok((Reply::Granted { .. }, None))
+    ));
+    // It hung up: the grant is returned to be logged, and the session ends.
+    assert!(matches!(
+        granted_as(Ok(())).await,
+        Ok((Reply::Granted { .. }, Some(Ok(()))))
+    ));
+    // A grant made too late is refused, so that `State::pump` reclaims it.
+    let (waiter, wakeup) = oneshot::channel();
+    let timed_out = async { Err(SessionError::HandshakeTimeout) };
+    assert!(matches!(
+        outcome_or_end(wakeup, timed_out).await,
+        Err(Err(SessionError::HandshakeTimeout))
+    ));
+    assert!(waiter.send(grant()).is_err());
+}
+
+#[tokio::test]
 async fn a_holder_that_leaves_before_its_limit_is_not_reported_overdue() {
     let (sink, events) = recording_log();
     // Well above the time the daemon takes to see the client go, even when
@@ -2546,6 +2656,37 @@ async fn a_holder_idle_for_its_limit_is_asked_once_to_stop_and_keeps_its_gpus() 
     assert_eq!(stops, 1);
     drop(holder);
     eventually(|| !service.with_scheduler(|s| s.holds(1))).await;
+}
+
+#[tokio::test]
+async fn an_unread_idle_stop_does_not_delay_the_overdue_line() {
+    let (service, source, events) = idle_service(150, Ok(vec![]));
+    let mut config = service.config();
+    config.max_hold_ms = 1000;
+    service.reconfigure(&config, None).unwrap();
+    let mut holder = hold_gpu_zero(&service).await;
+    // Busy until the socket is full, or the idle stop might still fit.
+    *source.lock().unwrap() = Ok(vec![on_gpu_zero(std::process::id(), Some(50))]);
+    let pings = pongs_that_fit() + 1;
+    for _ in 0..pings {
+        holder.send(Message::Ping).await;
+    }
+    *source.lock().unwrap() = Ok(vec![]);
+    let asked = || lines_with(&events, "asked the client to stop its command").len();
+    within_seconds(5, || {
+        lines_with(&events, "after its hold limit of 1000 ms").len() == 1
+    })
+    .await;
+    assert_eq!(asked(), 0);
+    assert!(service.with_scheduler(|s| s.holds(1)));
+    // Both were only delayed, and arrive in order.
+    for _ in 0..pings {
+        assert_eq!(holder.recv().await, Some(Message::Pong));
+    }
+    assert!(matches!(holder.recv().await, Some(Message::IdleStop(_))));
+    eventually(|| asked() == 1).await;
+    holder.send(Message::Ping).await;
+    assert_eq!(holder.recv().await, Some(Message::Pong));
 }
 
 #[tokio::test]

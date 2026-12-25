@@ -58,8 +58,9 @@ as root. See [Logging](logging.md).
     memory is allocated. A frame is at most 64 KiB.
 *   A client has `handshake_timeout_ms` for each message before it is
     granted or queued. A client that connects and goes silent is
-    disconnected. So is one that leaves so many replies unread that a queued
-    or denied reply cannot be sent within that time.
+    disconnected. So is one that leaves so many replies unread that a denied
+    reply, or a queued reply while it is still waiting, cannot be sent within
+    that time.
 *   Connection counts, GPUs held and queued requests are limited per user.
 *   No user can choose to hold up the queue for others indefinitely.
     Clients cannot choose a priority; the daemon serves users who use fewer

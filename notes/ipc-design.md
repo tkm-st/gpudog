@@ -60,7 +60,7 @@ the daemon, stops the command when it ends; the daemon's held session only
 logs once that the limit passed and keeps waiting for the fd to close. An
 idle limit (`idle_stop_ms`) works alike, but only the daemon can see idle
 GPUs, so it sends `IdleStop`; a failed write never ends the hold. Every pre-acquire read/write,
-and sending `Queued` or `Denied`, is bounded by the handshake timeout; held and queued connections wait as
+and sending `Denied`, or `Queued` until the grant, is bounded by the handshake timeout; held and queued connections wait as
 long as needed. Connection, per-user held-GPU and queued-request caps bound
 resource use. `SessionGuard::drop` releases state even on task cancellation.
 
