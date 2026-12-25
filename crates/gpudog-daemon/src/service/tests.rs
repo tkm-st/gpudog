@@ -2468,15 +2468,19 @@ fn on_gpu_zero(pid: u32, utilization: Option<u32>) -> crate::gpu_processes::GpuP
     }
 }
 
-/// Holds GPU 0 of `service` once its first observation succeeded.
 async fn hold_gpu_zero(service: &Service) -> Client {
+    hold_gpu(service, "GPU-static-0").await
+}
+
+/// Holds the GPU `uuid` of `service` once its first observation succeeded.
+async fn hold_gpu(service: &Service, uuid: &str) -> Client {
     eventually(|| !service.with_scheduler(Scheduler::allocation_paused)).await;
     let mut holder = Client::ready(service).await;
-    let first = holder.acquire(by_uuid(&["GPU-static-0"])).await;
+    let first = holder.acquire(by_uuid(&[uuid])).await;
     if is_queued(&first) {
         let next = tokio::time::timeout(Duration::from_secs(5), holder.recv())
             .await
-            .expect("GPU 0 was never granted");
+            .unwrap_or_else(|_| panic!("{uuid} was never granted"));
         assert!(is_granted(&next));
     } else {
         assert!(is_granted(&first));
@@ -2599,13 +2603,7 @@ async fn work_of_a_job_released_during_the_observation_is_not_idle_time() {
         .spawn()
         .unwrap();
     let pid = worker.id().unwrap();
-    let mut other = Client::ready(&service).await;
-    let first = other.acquire(by_uuid(&["GPU-static-1"])).await;
-    if is_queued(&first) {
-        assert!(is_granted(&other.recv().await));
-    } else {
-        assert!(is_granted(&first));
-    }
+    let other = hold_gpu(&service, "GPU-static-1").await;
     let identity = ProcFs::new("/proc").identity(pid);
     assert!(identity.is_some());
     let other_id = service.snapshot().holders[1].id;
@@ -2616,17 +2614,20 @@ async fn work_of_a_job_released_during_the_observation_is_not_idle_time() {
         .get_mut(&other_id)
         .unwrap()
         .identity = identity;
-    within_seconds(5, || idle_ms(&service) >= 100).await;
+    // A query already in flight still takes this test for both clients, which
+    // restarts the idle time: wait for the one after it.
+    let before = gate.calls();
+    within_seconds(5, || gate.calls() > before + 1 && idle_ms(&service) >= 100).await;
     gate.allow(0);
-    eventually(|| gate.blocked() == 1).await;
+    within_seconds(5, || gate.blocked() == 1).await;
     assert!(idle_ms(&service) >= 100);
 
     // It is released while the query that finds its process is in flight.
     *gate.processes.lock().unwrap() = vec![on_gpu_zero(pid, Some(100))];
     drop(other);
-    eventually(|| !service.with_scheduler(|s| s.holds(other_id))).await;
+    within_seconds(5, || !service.with_scheduler(|s| s.holds(other_id))).await;
     gate.allow(1);
-    eventually(|| !service.snapshot().processes.is_empty()).await;
+    within_seconds(5, || !service.snapshot().processes.is_empty()).await;
     assert_eq!(idle_ms(&service), 0);
     worker.kill().await.unwrap();
 }

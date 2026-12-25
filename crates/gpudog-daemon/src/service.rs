@@ -1420,7 +1420,8 @@ async fn observation_loop(shared: Arc<Shared>, source: Arc<dyn GpuProcessSource>
                         }
                         let busy: Vec<Slot> = busy.into_iter().map(Slot).collect();
                         // A holder can release while IO is in flight, but no new
-                        // grant is made while paused. Do not retain its old label.
+                        // grant is made while paused. Do not retain its old owner
+                        // or label.
                         for process in &mut rows {
                             if process.owner.is_some_and(|id| !state.scheduler.holds(id)) {
                                 process.owner = None;
