@@ -868,8 +868,9 @@ async fn a_late_reply_is_never_taken_for_the_next_one() {
         });
         let mut client = Client::connect_with_timeout(&path, SHORT).await.unwrap();
         if case == "cancelled" {
-            let cancelled = tokio::time::timeout(SHORT / 5, client.status()).await;
-            assert!(cancelled.is_err());
+            assert!(tokio::time::timeout(SHORT / 5, client.status())
+                .await
+                .is_err());
         } else {
             assert!(client.status().await.is_err(), "{case}");
         }
@@ -901,10 +902,11 @@ async fn a_holders_ping_skips_an_idle_stop_and_keeps_the_gpus_if_unanswered() {
             }))
             .await
             .unwrap();
-            let idle_ms = 60_000;
-            line.send(Message::from(gpudog_core::protocol::IdleStop { idle_ms }))
-                .await
-                .unwrap();
+            line.send(Message::from(gpudog_core::protocol::IdleStop {
+                idle_ms: 60_000,
+            }))
+            .await
+            .unwrap();
             assert!(matches!(line.next().await, Some(Ok(Message::Ping))));
             line.send(Message::Pong).await.unwrap();
             // The second one is not answered. The connection, which is the

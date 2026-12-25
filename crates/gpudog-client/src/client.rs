@@ -184,19 +184,18 @@ impl Client {
     async fn request(&mut self, message: Message) -> Result<(Message, ClientState), ClientError> {
         let timeout = self.timeout;
         let state = std::mem::replace(&mut self.state, ClientState::Closed);
-        let reply = tokio::time::timeout(timeout, async {
+        tokio::time::timeout(timeout, async {
             self.line.send(message).await?;
             loop {
                 match self.recv().await? {
                     // The one message a holder is sent unasked.
                     Message::IdleStop(_) if matches!(state, ClientState::Holding) => {}
-                    reply => return Ok::<_, ClientError>(reply),
+                    reply => return Ok((reply, state)),
                 }
             }
         })
         .await
-        .map_err(|_| ClientError::Unresponsive(timeout))??;
-        Ok((reply, state))
+        .map_err(|_| ClientError::Unresponsive(timeout))?
     }
 
     /// Requests GPUs and waits until the daemon grants or refuses them,
