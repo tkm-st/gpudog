@@ -1620,7 +1620,11 @@ async fn a_request_decided_while_its_session_ends_still_has_an_end_in_the_log() 
         // while the request expires.
         let mut state = service.shared.lock();
         drop(waiter);
-        std::thread::sleep(Duration::from_millis(200));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !state.waiters.values().all(oneshot::Sender::is_closed) {
+            assert!(Instant::now() < deadline, "the session never ended");
+            std::thread::sleep(Duration::from_millis(5));
+        }
         state.pump(Instant::now() + Duration::from_secs(120));
         assert_eq!(state.scheduler.queue_size(), 0);
     }
