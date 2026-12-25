@@ -102,7 +102,9 @@ jobs:
           # LICENSE and THIRD-PARTY-LICENSES.
           gh release upload "$RELEASE_TAG" --clobber \
             ./*.tar.gz ./*.deb SHA256SUMS dependencies.txt toolchain.txt
-          gh release edit "$RELEASE_TAG" --draft=false --prerelease="$PRERELEASE" --latest=false
+          # The notes again: a resumed draft may hold older ones.
+          gh release edit "$RELEASE_TAG" --draft=false --prerelease="$PRERELEASE" --latest=false \
+            --notes-file "$NOTES_FILE"
 
   docs:
     name: Build documentation site

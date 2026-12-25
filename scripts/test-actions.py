@@ -115,6 +115,8 @@ if command == 'upload' and os.environ['MOCK_UPLOAD_FAILS'] == '1': sys.exit(1)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual([call[1] for call in calls], ['view', 'upload', 'edit'])
         self.assertIn('--clobber', calls[1])
+        # The draft may hold the notes of an earlier attempt.
+        self.assertTrue(calls[2][calls[2].index('--notes-file') + 1].endswith('/release-notes.md'))
 
     def test_published_release_never_overwritten(self):
         result, calls = self.run_publish('published')

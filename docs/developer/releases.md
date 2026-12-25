@@ -220,8 +220,8 @@ that, a published release has no way to redeploy its site; the next stable
 release updates it.
 
 If an upload of release files fails, the release stays a draft. While it
-is a draft, **Re-run failed jobs** replaces its attachments and completes
-publication; an already published release is never overwritten. The
+is a draft, **Re-run failed jobs** replaces its attachments and notes and
+completes publication; an already published release is never overwritten. The
 release artifacts are also kept for seven days; after that, **Re-run all
 jobs** of the draft's run rebuilds and revalidates them.
 Checksums are rechecked on download but are not a cryptographic signature.
