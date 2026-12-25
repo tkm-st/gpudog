@@ -107,6 +107,9 @@ release's section.
 *   Closing the terminal also stops the command when `gpudog` is the terminal's
     first process, as with `ssh -t <host> gpudog run ...`. It kept running, and
     kept its GPUs. Use `nohup` to keep a job running.
+*   With `idle_stop_ms`, work on a job's GPU by a process of another
+    reservation that ends during a GPU observation no longer counts as idle
+    time of the job.
 
 ## [0.0.2] - 2026-12-06
 

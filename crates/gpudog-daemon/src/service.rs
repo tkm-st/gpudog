@@ -1423,6 +1423,7 @@ async fn observation_loop(shared: Arc<Shared>, source: Arc<dyn GpuProcessSource>
                         // grant is made while paused. Do not retain its old label.
                         for process in &mut rows {
                             if process.owner.is_some_and(|id| !state.scheduler.holds(id)) {
+                                process.owner = None;
                                 process.row.ownership = crate::gpu_processes::Ownership::NotManaged;
                             }
                         }

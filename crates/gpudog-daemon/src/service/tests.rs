@@ -1908,10 +1908,11 @@ async fn a_reload_naming_an_unknown_gpu_changes_nothing() {
     assert_eq!(service.snapshot().device_count, 2);
 }
 
-/// Answers "no GPU process" once per permit, recording the UUIDs of every
+/// Answers with `processes` once per permit, recording the UUIDs of every
 /// query, so a test can hold a query in flight.
 #[derive(Default)]
 struct GatedSource {
+    processes: Mutex<Vec<crate::gpu_processes::GpuProcess>>,
     permits: Mutex<u32>,
     calls: Mutex<Vec<Vec<String>>>,
     /// Queries waiting at the closed gate.
@@ -1954,7 +1955,7 @@ impl GpuProcessSource for GatedSource {
                 let mut permits = self.permits.lock().unwrap();
                 if *permits > 0 {
                     *permits -= 1;
-                    break Ok(Vec::new());
+                    break Ok(self.processes.lock().unwrap().clone());
                 }
             }
             if !waiting {
@@ -2584,6 +2585,50 @@ async fn a_late_observation_restarts_the_idle_time() {
     eventually(|| service.shared.lock().observation.completed != Some(long_ago)).await;
     assert_eq!(service.snapshot().observation_error, b"");
     assert_eq!(idle_ms(&service), 0);
+}
+
+#[tokio::test]
+async fn work_of_a_job_released_during_the_observation_is_not_idle_time() {
+    let (service, gate, _holder) = idle_holder_with_a_query_in_flight().await;
+    gate.allow(u32::MAX);
+    // Another job, whose process will turn up on the holder's GPU. Its client
+    // is this test too, so give its reservation a process of its own.
+    let mut worker = tokio::process::Command::new("sleep")
+        .arg("30")
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let pid = worker.id().unwrap();
+    let mut other = Client::ready(&service).await;
+    let first = other.acquire(by_uuid(&["GPU-static-1"])).await;
+    if is_queued(&first) {
+        assert!(is_granted(&other.recv().await));
+    } else {
+        assert!(is_granted(&first));
+    }
+    let identity = ProcFs::new("/proc").identity(pid);
+    assert!(identity.is_some());
+    let other_id = service.snapshot().holders[1].id;
+    service
+        .shared
+        .lock()
+        .sessions
+        .get_mut(&other_id)
+        .unwrap()
+        .identity = identity;
+    within_seconds(5, || idle_ms(&service) >= 100).await;
+    gate.allow(0);
+    eventually(|| gate.blocked() == 1).await;
+    assert!(idle_ms(&service) >= 100);
+
+    // It is released while the query that finds its process is in flight.
+    *gate.processes.lock().unwrap() = vec![on_gpu_zero(pid, Some(100))];
+    drop(other);
+    eventually(|| !service.with_scheduler(|s| s.holds(other_id))).await;
+    gate.allow(1);
+    eventually(|| !service.snapshot().processes.is_empty()).await;
+    assert_eq!(idle_ms(&service), 0);
+    worker.kill().await.unwrap();
 }
 
 #[tokio::test]
