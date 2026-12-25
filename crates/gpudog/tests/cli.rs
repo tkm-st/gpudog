@@ -346,29 +346,41 @@ async fn terminal_signals_wait_for_the_command_and_return_its_status() {
     }
 }
 
+/// A python command that calls the function of `os` named by its first
+/// argument, creates the file named by its second, and exits with the number
+/// of terminal signals it got.
+const COUNT_SIGNALS: &str = "import os, signal, sys, time\n\
+    getattr(os, sys.argv[1])()\n\
+    got = []\n\
+    for s in (signal.SIGINT, signal.SIGQUIT, signal.SIGHUP):\n    \
+        signal.signal(s, lambda number, _: got.append(number))\n\
+    open(sys.argv[2], 'w').close()\n\
+    end = time.monotonic() + (0.5 if sys.argv[1] == 'setsid' else 10)\n\
+    while not got and time.monotonic() < end: time.sleep(0.02)\n\
+    time.sleep(0.3)\n\
+    sys.exit(len(got))";
+
+/// What [`COUNT_SIGNALS`] calls, and how often it then gets a signal: in
+/// `gpudog`'s process group, in its own, as under `timeout`, and in its own
+/// session, which has left the terminal.
+const DELIVERIES: [(&str, i32); 3] = [("getpid", 1), ("setpgrp", 1), ("setsid", 0)];
+
 #[tokio::test]
 async fn terminal_signals_reach_a_command_in_its_own_process_group_once() {
-    // `timeout` moves itself and its command to a new group, which the
-    // terminal does not signal. The python command does the same, and counts
-    // what it gets. One in its own session (`setsid`) gets nothing.
-    let script = "import os, signal, sys, time\n\
-        getattr(os, sys.argv[1])()\n\
-        got = []\n\
-        for s in (signal.SIGINT, signal.SIGQUIT, signal.SIGHUP):\n    \
-            signal.signal(s, lambda number, _: got.append(number))\n\
-        open(sys.argv[2], 'w').close()\n\
-        end = time.monotonic() + (0.5 if sys.argv[1] == 'setsid' else 10)\n\
-        while not got and time.monotonic() < end: time.sleep(0.02)\n\
-        time.sleep(0.3)\n\
-        sys.exit(len(got))";
     for signal in [Signal::SIGINT, Signal::SIGQUIT, Signal::SIGHUP] {
         if runner_ignores(signal) {
             continue;
         }
-        for (leave, deliveries) in [("getpid", 1), ("setpgrp", 1), ("setsid", 0)] {
+        for (leave, deliveries) in DELIVERIES {
             let service = start(1);
             let ready = scratch_socket().with_extension("ready");
-            let command = ["python3", "-c", script, leave, ready.to_str().unwrap()];
+            let command = [
+                "python3",
+                "-c",
+                COUNT_SIGNALS,
+                leave,
+                ready.to_str().unwrap(),
+            ];
             let mut child = run_on(&service, &[], &command)
                 .process_group(0)
                 .stderr(Stdio::null())
@@ -409,41 +421,37 @@ async fn ctrl_c_stops_a_command_under_timeout() {
 }
 
 #[tokio::test]
-async fn a_closed_terminal_stops_the_command_of_a_session_leader() {
+async fn a_closed_terminal_reaches_the_command_of_a_session_leader_once() {
     // As under `ssh -t host gpudog run ...`: the kernel sends SIGHUP only to
     // `gpudog`, which leads the session of the terminal.
     if runner_ignores(Signal::SIGHUP) {
         return;
     }
-    let service = start(1);
-    let ready = scratch_socket().with_extension("ready");
     let close_terminal = "import os, pty, sys, time\n\
         pid, terminal = pty.fork()\n\
         if pid == 0: os.execv(sys.argv[2], sys.argv[2:])\n\
         while not os.path.exists(sys.argv[1]): time.sleep(0.02)\n\
         os.close(terminal)\n\
         sys.exit(os.WEXITSTATUS(os.waitpid(pid, 0)[1]))";
-    let script = format!(": > {}; exec sleep 30", sh_quote(&ready));
-    let mut command = Command::new("python3");
-    command
-        .args(["-c", close_terminal, ready.to_str().unwrap()])
-        .args([env!("CARGO_BIN_EXE_gpudog"), "run", "-s"])
-        .arg(service.socket_path())
-        .args(["--", "sh", "-c", &script])
-        .kill_on_drop(true)
-        .env("LD_LIBRARY_PATH", support::driver_directory())
-        .env_remove("CUDA_VISIBLE_DEVICES");
-    let status = tokio::time::timeout(Duration::from_secs(10), command.status())
-        .await
-        .expect("closing the terminal must stop the command")
-        .unwrap();
-    assert_eq!(status.code(), Some(128 + Signal::SIGHUP as i32));
-    eventually(|| service.with_scheduler(Scheduler::free_device_count) == 1).await;
-    std::fs::remove_file(&ready).unwrap();
+    for (leave, deliveries) in DELIVERIES {
+        let service = start(1);
+        let ready = scratch_socket().with_extension("ready");
+        let mut command = from_shell("python3", close_terminal);
+        command
+            .arg(&ready)
+            .args([env!("CARGO_BIN_EXE_gpudog"), "run", "-s"])
+            .arg(service.socket_path())
+            .args(["--", "python3", "-c", COUNT_SIGNALS, leave])
+            .arg(&ready);
+        let status = command.status().await.unwrap();
+        assert_eq!(status.code(), Some(deliveries), "{leave}");
+        eventually(|| service.with_scheduler(Scheduler::free_device_count) == 1).await;
+        std::fs::remove_file(&ready).unwrap();
+    }
 }
 
 /// `shell -c script` in the environment [`gpudog`] sets, for a script that
-/// changes signal dispositions before it runs `gpudog`.
+/// prepares signals or a terminal before it runs `gpudog`.
 fn from_shell(shell: &str, script: &str) -> Command {
     let mut command = Command::new(shell);
     command
