@@ -9,8 +9,8 @@ use gpudog_client::cli_options::{build_acquire, RunOptions};
 use gpudog_client::client::ClientError;
 use gpudog_client::cuda_visible_devices;
 use gpudog_core::device_visibility::VisibleDevices;
-use nix::sys::signal::{kill, Signal};
-use nix::unistd::Pid;
+use nix::sys::signal::{kill, killpg, Signal};
+use nix::unistd::{getpgid, getpgrp, getsid, Pid};
 use tokio::signal::unix::{signal, SignalKind};
 
 use crate::common::{complain, connect, note};
@@ -85,6 +85,22 @@ async fn recv(stream: &mut Option<tokio::signal::unix::Signal>) {
             stream.recv().await;
         }
         None => std::future::pending().await,
+    }
+}
+
+/// Passes a terminal's signal on to the command's process group if the
+/// command has moved to one of its own, as `timeout` does: the terminal
+/// signals only the foreground group, `gpudog`'s. A command in a session of
+/// its own (`setsid`) has left the terminal on purpose and gets nothing.
+fn pass_on_terminal_signal(command: Option<Pid>, signal: Signal) {
+    let Some(command) = command else { return };
+    if getsid(Some(command)) != getsid(None) {
+        return;
+    }
+    if let Ok(group) = getpgid(Some(command)) {
+        if group != getpgrp() {
+            let _ = killpg(group, signal);
+        }
     }
 }
 
@@ -192,12 +208,13 @@ pub(crate) async fn run(socket: &Path, command: &[OsString], options: RunOptions
     note(format!("holding gpu(s) {indices} ({visible}){limit_note}"));
     let mut hold = HoldLimit::new(granted.hold_limit_ms);
 
-    // Installed before the child starts, so no SIGTERM is missed. Only
-    // SIGTERM is forwarded: a terminal already delivers SIGINT, SIGQUIT and
-    // SIGHUP to the whole foreground process group, child included, and
-    // forwarding them as well would deliver them twice. Those three are
-    // still caught, only so that `gpudog` outlives them and returns the
-    // command's own status after it has cleaned up. Exec resets caught
+    // Installed before the child starts, so no SIGTERM is missed. SIGTERM is
+    // always forwarded. A terminal delivers SIGINT, SIGQUIT and SIGHUP to
+    // the whole foreground process group, normally child included, so
+    // forwarding them would deliver them twice; they are passed on only to a
+    // child that has left the group (`pass_on_terminal_signal`). `gpudog`
+    // outlives them and returns the command's own status after it has
+    // cleaned up. Exec resets caught
     // signals to the default action, so the command sees default
     // dispositions. Before this point (while waiting) they keep their
     // default action, which cancels the request.
@@ -271,10 +288,9 @@ pub(crate) async fn run(socket: &Path, command: &[OsString], options: RunOptions
                     let _ = kill(pid, Signal::SIGTERM);
                 }
             }
-            // Already delivered to the command by the terminal; outlive it.
-            _ = recv(interrupt) => {}
-            _ = recv(quit) => {}
-            _ = recv(hangup) => {}
+            _ = recv(interrupt) => pass_on_terminal_signal(pid, Signal::SIGINT),
+            _ = recv(quit) => pass_on_terminal_signal(pid, Signal::SIGQUIT),
+            _ = recv(hangup) => pass_on_terminal_signal(pid, Signal::SIGHUP),
         }
     };
     // A command stopped at its hold limit may leave processes it started;

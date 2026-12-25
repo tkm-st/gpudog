@@ -278,7 +278,10 @@ holds the reservation, has exited (see [Reservations](../concepts.md#reservation
 
 *   Ctrl-C (`SIGINT`), Ctrl-\ (`SIGQUIT`) and a closed terminal (`SIGHUP`)
     reach the command directly. `gpudog` does not forward them again and does
-    not exit on them; it keeps waiting while the command cleans up.
+    not exit on them; it keeps waiting while the command cleans up. Only if
+    the command has moved to its own process group, as `timeout` does, does
+    `gpudog` pass them on to that group. A command in its own session
+    (`setsid`) does not get them.
 *   `SIGTERM` sent to `gpudog` is forwarded to the command itself, every time
     it arrives. Processes the command started do not receive it from
     `gpudog`; only the [hold limit](#hold-limit) and the

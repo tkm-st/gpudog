@@ -27,8 +27,9 @@ See `notes/ipc-design.md` for the rejected alternatives.
 *   The socket descriptor is inherited by the child. Killing `gpudog` alone
     does not release a GPU that the child still uses.
 *   After spawning, `gpudog run` outlives SIGINT, SIGQUIT and SIGHUP (the
-    terminal already delivers them to the command), forwards SIGTERM to the
-    command only, and returns the command's status. A command killed by
+    terminal already delivers them to the command; one that left the process
+    group but not the session, such as `timeout`, gets them from `gpudog`),
+    forwards SIGTERM to the command only, and returns the command's status. A command killed by
     SIGINT makes `gpudog` re-raise SIGINT through signal-hook, because bash
     only stops a script loop on Ctrl-C for a job that died of SIGINT
     (2026-11-09).

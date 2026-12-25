@@ -101,6 +101,9 @@ release's section.
     `cannot reach gpudogd at <path>: Broken pipe (os error 32)`.
 *   With `idle_stop_ms`, setting the system clock back no longer makes busy
     GPUs look idle, which could stop their jobs.
+*   Ctrl-C, Ctrl-\\ and closing the terminal also stop a command that moves to
+    its own process group, such as `gpudog run -- timeout 2h python train.py`.
+    It kept running, and kept its GPUs.
 
 ## [0.0.2] - 2026-12-06
 

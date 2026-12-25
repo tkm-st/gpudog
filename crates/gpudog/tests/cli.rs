@@ -346,6 +346,65 @@ async fn terminal_signals_wait_for_the_command_and_return_its_status() {
     }
 }
 
+#[tokio::test]
+async fn terminal_signals_reach_a_command_in_its_own_process_group_once() {
+    // `timeout` moves itself and its command to a new group, which the
+    // terminal does not signal. The python command does the same, and counts
+    // what it gets. One in its own session (`setsid`) gets nothing.
+    let script = "import os, signal, sys, time\n\
+        getattr(os, sys.argv[1])()\n\
+        got = []\n\
+        for s in (signal.SIGINT, signal.SIGQUIT, signal.SIGHUP):\n    \
+            signal.signal(s, lambda number, _: got.append(number))\n\
+        open(sys.argv[2], 'w').close()\n\
+        end = time.monotonic() + 1\n\
+        while time.monotonic() < end: time.sleep(0.05)\n\
+        sys.exit(len(got))";
+    for signal in [Signal::SIGINT, Signal::SIGQUIT, Signal::SIGHUP] {
+        if runner_ignores(signal) {
+            continue;
+        }
+        for (leave, deliveries) in [("getpid", 1), ("setpgrp", 1), ("setsid", 0)] {
+            let service = start(1);
+            let ready = scratch_socket().with_extension("ready");
+            let command = ["python3", "-c", script, leave, ready.to_str().unwrap()];
+            let mut child = run_on(&service, &[], &command)
+                .process_group(0)
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap();
+            eventually(|| ready.exists()).await;
+            signal_group(&child, signal);
+            let status = child.wait().await.unwrap();
+            assert_eq!(status.code(), Some(deliveries), "{signal} {leave}");
+            std::fs::remove_file(&ready).unwrap();
+        }
+    }
+}
+
+#[tokio::test]
+async fn ctrl_c_stops_a_command_under_timeout() {
+    if runner_ignores(Signal::SIGINT) {
+        return;
+    }
+    let service = start(1);
+    let ready = scratch_socket().with_extension("ready");
+    let script = format!("touch {}; exec sleep 30", sh_quote(&ready));
+    let mut child = run_on(&service, &[], &["timeout", "30", "sh", "-c", &script])
+        .process_group(0)
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    eventually(|| ready.exists()).await;
+    signal_group(&child, Signal::SIGINT);
+    tokio::time::timeout(Duration::from_secs(10), child.wait())
+        .await
+        .expect("Ctrl-C must stop the command")
+        .unwrap();
+    eventually(|| service.with_scheduler(Scheduler::free_device_count) == 1).await;
+    std::fs::remove_file(&ready).unwrap();
+}
+
 /// `shell -c script` in the environment [`gpudog`] sets, for a script that
 /// changes signal dispositions before it runs `gpudog`.
 fn from_shell(shell: &str, script: &str) -> Command {
