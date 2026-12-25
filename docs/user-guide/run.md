@@ -277,11 +277,13 @@ GPUs are released once the command, and every process it started that still
 holds the reservation, has exited (see [Reservations](../concepts.md#reservations)).
 
 *   Ctrl-C (`SIGINT`), Ctrl-\ (`SIGQUIT`) and a closed terminal (`SIGHUP`)
-    reach the command directly. `gpudog` does not forward them again and does
-    not exit on them; it keeps waiting while the command cleans up. Only if
-    the command has moved to its own process group, as `timeout` does, does
-    `gpudog` pass them on to that group. A command in its own session
-    (`setsid`) does not get them.
+    normally reach the command directly from the terminal. `gpudog` does not
+    forward them again and does not exit on them; it keeps waiting while the
+    command cleans up. If the terminal does not signal the command, `gpudog`
+    passes them on: all three to a command that has moved to its own process
+    group, as `timeout` does, and `SIGHUP` when `gpudog` is the terminal's
+    first process, as with `ssh -t <host> gpudog run ...`. A command in its
+    own session (`setsid`) does not get them.
 *   `SIGTERM` sent to `gpudog` is forwarded to the command itself, every time
     it arrives. Processes the command started do not receive it from
     `gpudog`; only the [hold limit](#hold-limit) and the
@@ -295,7 +297,8 @@ holds the reservation, has exited (see [Reservations](../concepts.md#reservation
     default action. While `SIGCHLD` is ignored, `gpudog` could not learn the
     command's exit status.
 *   Ctrl-Z stops both `gpudog` and the command. The GPUs stay reserved while
-    they are stopped; resume them with `fg` or end them.
+    they are stopped; resume them with `fg` or end them. A command under
+    `timeout` is not stopped: only `gpudog` is, and the command keeps running.
 *   If `gpudog` itself is killed (for example with `SIGKILL`), the command keeps
     running and keeps the GPUs reserved until it exits. Its exit status is
     then lost.

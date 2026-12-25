@@ -28,7 +28,9 @@ See `notes/ipc-design.md` for the rejected alternatives.
     does not release a GPU that the child still uses.
 *   After spawning, `gpudog run` outlives SIGINT, SIGQUIT and SIGHUP (the
     terminal already delivers them to the command; one that left the process
-    group but not the session, such as `timeout`, gets them from `gpudog`),
+    group but not the session, such as `timeout`, gets them from `gpudog`, and
+    so does any command for SIGHUP if `gpudog` leads the session, because the
+    kernel signals a closed terminal to the session leader alone),
     forwards SIGTERM to the command only, and returns the command's status. A command killed by
     SIGINT makes `gpudog` re-raise SIGINT through signal-hook, because bash
     only stops a script loop on Ctrl-C for a job that died of SIGINT
@@ -70,8 +72,7 @@ See `notes/ipc-design.md` for the rejected alternatives.
     Protocol v8 retains UUIDs and requires non-empty count candidates. Numeric,
     empty and container visibility restrictions are not discarded. Dense
     daemon numbers are internal/display metadata; children receive UUIDs.
-*   The daemon never changes OS nice values. Only SIGTERM is
-    forwarded; terminal signals already reach the foreground group.
+*   The daemon never changes OS nice values.
 
 See `notes/device-identity.md` for the exact current behaviour.
 

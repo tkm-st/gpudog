@@ -357,8 +357,9 @@ async fn terminal_signals_reach_a_command_in_its_own_process_group_once() {
         for s in (signal.SIGINT, signal.SIGQUIT, signal.SIGHUP):\n    \
             signal.signal(s, lambda number, _: got.append(number))\n\
         open(sys.argv[2], 'w').close()\n\
-        end = time.monotonic() + 1\n\
-        while time.monotonic() < end: time.sleep(0.05)\n\
+        end = time.monotonic() + (0.5 if sys.argv[1] == 'setsid' else 10)\n\
+        while not got and time.monotonic() < end: time.sleep(0.02)\n\
+        time.sleep(0.3)\n\
         sys.exit(len(got))";
     for signal in [Signal::SIGINT, Signal::SIGQUIT, Signal::SIGHUP] {
         if runner_ignores(signal) {
@@ -389,7 +390,9 @@ async fn ctrl_c_stops_a_command_under_timeout() {
     }
     let service = start(1);
     let ready = scratch_socket().with_extension("ready");
-    let script = format!("touch {}; exec sleep 30", sh_quote(&ready));
+    // `:`, not `touch`: bash ignores a SIGINT that arrives while it waits for
+    // a command that then succeeds.
+    let script = format!(": > {}; exec sleep 30", sh_quote(&ready));
     let mut child = run_on(&service, &[], &["timeout", "30", "sh", "-c", &script])
         .process_group(0)
         .stderr(Stdio::null())
@@ -401,6 +404,40 @@ async fn ctrl_c_stops_a_command_under_timeout() {
         .await
         .expect("Ctrl-C must stop the command")
         .unwrap();
+    eventually(|| service.with_scheduler(Scheduler::free_device_count) == 1).await;
+    std::fs::remove_file(&ready).unwrap();
+}
+
+#[tokio::test]
+async fn a_closed_terminal_stops_the_command_of_a_session_leader() {
+    // As under `ssh -t host gpudog run ...`: the kernel sends SIGHUP only to
+    // `gpudog`, which leads the session of the terminal.
+    if runner_ignores(Signal::SIGHUP) {
+        return;
+    }
+    let service = start(1);
+    let ready = scratch_socket().with_extension("ready");
+    let close_terminal = "import os, pty, sys, time\n\
+        pid, terminal = pty.fork()\n\
+        if pid == 0: os.execv(sys.argv[2], sys.argv[2:])\n\
+        while not os.path.exists(sys.argv[1]): time.sleep(0.02)\n\
+        os.close(terminal)\n\
+        sys.exit(os.WEXITSTATUS(os.waitpid(pid, 0)[1]))";
+    let script = format!(": > {}; exec sleep 30", sh_quote(&ready));
+    let mut command = Command::new("python3");
+    command
+        .args(["-c", close_terminal, ready.to_str().unwrap()])
+        .args([env!("CARGO_BIN_EXE_gpudog"), "run", "-s"])
+        .arg(service.socket_path())
+        .args(["--", "sh", "-c", &script])
+        .kill_on_drop(true)
+        .env("LD_LIBRARY_PATH", support::driver_directory())
+        .env_remove("CUDA_VISIBLE_DEVICES");
+    let status = tokio::time::timeout(Duration::from_secs(10), command.status())
+        .await
+        .expect("closing the terminal must stop the command")
+        .unwrap();
+    assert_eq!(status.code(), Some(128 + Signal::SIGHUP as i32));
     eventually(|| service.with_scheduler(Scheduler::free_device_count) == 1).await;
     std::fs::remove_file(&ready).unwrap();
 }

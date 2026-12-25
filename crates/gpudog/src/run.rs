@@ -88,19 +88,29 @@ async fn recv(stream: &mut Option<tokio::signal::unix::Signal>) {
     }
 }
 
-/// Passes a terminal's signal on to the command's process group if the
-/// command has moved to one of its own, as `timeout` does: the terminal
-/// signals only the foreground group, `gpudog`'s. A command in a session of
-/// its own (`setsid`) has left the terminal on purpose and gets nothing.
+/// Passes a terminal's signal on to a command that the terminal did not
+/// signal itself:
+///
+/// * one that has moved to its own process group, as `timeout` does. The
+///   terminal signals only the foreground group, `gpudog`'s. A command in a
+///   session of its own (`setsid`) has left the terminal on purpose and gets
+///   nothing.
+/// * any command, for a closed terminal, if `gpudog` leads the session, as
+///   under `ssh -t host gpudog run ...`. The kernel then sends SIGHUP to the
+///   leader alone, and to the rest of the group once the leader has exited.
 fn pass_on_terminal_signal(command: Option<Pid>, signal: Signal) {
     let Some(command) = command else { return };
-    if getsid(Some(command)) != getsid(None) {
+    // The group before the session: a command calling `setsid` in between
+    // is then never taken for one that only left the group.
+    let Ok(group) = getpgid(Some(command)) else {
         return;
-    }
-    if let Ok(group) = getpgid(Some(command)) {
-        if group != getpgrp() {
+    };
+    if group != getpgrp() {
+        if getsid(Some(command)) == getsid(None) {
             let _ = killpg(group, signal);
         }
+    } else if signal == Signal::SIGHUP && getsid(None) == Ok(Pid::this()) {
+        let _ = kill(command, signal);
     }
 }
 
@@ -212,7 +222,7 @@ pub(crate) async fn run(socket: &Path, command: &[OsString], options: RunOptions
     // always forwarded. A terminal delivers SIGINT, SIGQUIT and SIGHUP to
     // the whole foreground process group, normally child included, so
     // forwarding them would deliver them twice; they are passed on only to a
-    // child that has left the group (`pass_on_terminal_signal`). `gpudog`
+    // child that the terminal missed (`pass_on_terminal_signal`). `gpudog`
     // outlives them and returns the command's own status after it has
     // cleaned up. Exec resets caught
     // signals to the default action, so the command sees default

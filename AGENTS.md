@@ -125,8 +125,8 @@ deploy the EOL Debian 10 build/test stages.
 *   **The fd is the lock.** Keep the connection alive through the child;
     `SessionGuard::drop` releases reservations even on task cancellation.
 *   After spawn, `gpudog run` waits for the command through SIGINT, SIGQUIT
-    and SIGHUP, passes them on only to a command that moved to its own process
-    group in the same session (`timeout`), re-raises a child's SIGINT death, and never catches a signal
+    and SIGHUP, passes them on only to a command the terminal did not signal
+    (`pass_on_terminal_signal`), re-raises a child's SIGINT death, and never catches a signal
     ignored on entry (`SigIgn`), so the command inherits SIG_IGN. SIGCHLD is
     the exception: ignored, it would lose the command's exit status.
 *   Never hold the service's `Mutex` across `.await`. Register queued

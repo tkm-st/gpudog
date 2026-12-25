@@ -104,6 +104,9 @@ release's section.
 *   Ctrl-C, Ctrl-\\ and closing the terminal also stop a command that moves to
     its own process group, such as `gpudog run -- timeout 2h python train.py`.
     It kept running, and kept its GPUs.
+*   Closing the terminal also stops the command when `gpudog` is the terminal's
+    first process, as with `ssh -t <host> gpudog run ...`. It kept running, and
+    kept its GPUs. Use `nohup` to keep a job running.
 
 ## [0.0.2] - 2026-12-06
 
