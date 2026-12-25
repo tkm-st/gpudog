@@ -66,6 +66,7 @@ in-process daemon use both.
 | `daemon_log` | Bounded queue and writer thread for stderr/journal logging. |
 | `gpu_processes` | Managed-UUID NVML process queries and bounded host procfs facts. |
 | `process_watcher` | PID/start-time root/descendant tracking; labels are separate from observed usage. |
+| `idle` | Judges whether a reservation's GPUs are idle and counts for how long, for `idle_stop_ms`. |
 | `dashboard` | Renders the daemon's status snapshot, including its process list, as text. |
 
 ## The connection is the lock
@@ -116,6 +117,8 @@ close-on-exec, breaks the lock.
 *   Once a user's request waits, or is held back by its own
     `max_held_per_uid`, that user's later requests are passed over in the
     same walk. More requests therefore reserve nothing more.
+*   `allocation_order` sets which free GPUs a count request takes first. It
+    never makes a request wait.
 *   `submit` queues a request and runs the same walk as `tick`, so the two
     never disagree.
 *   Requests that can never succeed are denied at once, not queued.
@@ -127,6 +130,10 @@ close-on-exec, breaks the lock.
     time), then `SIGKILL` after 30 seconds. The daemon logs a reservation
     held past its limit once and never revokes it, since a revoked GPU
     would still be busy with the job's processes.
+*   The idle limit (`idle_stop_ms`) is read at each grant too, and sent as
+    `granted.idle_limit_ms`. The daemon measures the idle time and sends
+    `idle_stop` once; `gpudog run` then stops the command as at the hold
+    limit.
 *   Per-user limits on connections, held GPUs and queued requests.
 
 ## Device identity

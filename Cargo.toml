@@ -23,7 +23,6 @@ publish = false
 gpudog-core = { path = "crates/gpudog-core" }
 gpudog-client = { path = "crates/gpudog-client" }
 gpudog-daemon = { path = "crates/gpudog-daemon" }
-anyhow = "1"
 bytes = "1"
 futures-util = { version = "0.3", features = ["sink"] }
 clap = { version = "4", features = ["derive"] }
