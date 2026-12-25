@@ -1597,6 +1597,38 @@ async fn requests_beyond_the_burst_are_logged_only_if_granted() {
     eventually(|| lines_with(&events, "released its reservation").len() == 1).await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_request_decided_while_its_session_ends_still_has_an_end_in_the_log() {
+    let (sink, events) = recording_log();
+    let service = Service::start(
+        Arc::new(StaticInventory::with_count(1)),
+        None,
+        test_config(scratch_socket()),
+        sink,
+    )
+    .unwrap();
+    let mut holder = Client::ready(&service).await;
+    assert!(is_granted(&holder.acquire(want(1)).await));
+    let mut waiter = Client::ready(&service).await;
+    let request = Acquire {
+        timeout_ms: 60_000,
+        ..want(1)
+    };
+    assert!(is_queued(&waiter.acquire(request).await));
+    {
+        // The session sees the hang-up, but its guard waits for the lock
+        // while the request expires.
+        let mut state = service.shared.lock();
+        drop(waiter);
+        std::thread::sleep(Duration::from_millis(200));
+        state.pump(Instant::now() + Duration::from_secs(120));
+        assert_eq!(state.scheduler.queue_size(), 0);
+    }
+    eventually(|| service.active_connections() == 1).await;
+    eventually(|| lines_with(&events, "released its reservation").len() == 1).await;
+    assert!(lines_with(&events, " denied: ").is_empty());
+}
+
 #[tokio::test]
 async fn a_grant_to_a_client_that_hangs_up_at_once_is_logged_and_released() {
     let (sink, events) = recording_log();

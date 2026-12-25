@@ -668,16 +668,17 @@ struct SessionGuard {
     uid: Option<u32>,
     peer_text: String,
     identity: Option<ProcessIdentity>,
-    /// The request is over [`LOGGED_REQUESTS`] and has not been granted, so
-    /// its end is not logged either.
-    unlogged: bool,
+    /// The log has the request's acquire line, but not its end yet. Not taken
+    /// from the scheduler, where [`State::pump`] may have ended the request
+    /// just before the guard drops.
+    end_unlogged: bool,
 }
 
 impl Drop for SessionGuard {
     fn drop(&mut self) {
         // The single most important code in the daemon: whatever happened,
         // the connection is over, so its GPUs go back.
-        let released = {
+        {
             let mut state = self.shared.lock();
             // Counted in `accept_loop` before this guard existed, so zero
             // here is a bookkeeping bug: assert in debug, never wrap.
@@ -693,12 +694,11 @@ impl Drop for SessionGuard {
             }
             state.waiters.remove(&self.id);
             state.sessions.remove(&self.id);
-            let released = state.scheduler.release(self.id);
+            state.scheduler.release(self.id);
             state.pump(Instant::now());
-            released
-        };
+        }
         self.shared.rearm.notify_one();
-        if released && !self.unlogged {
+        if self.end_unlogged {
             self.shared.log(
                 LogLevel::Access,
                 &format!("{} released its reservation", self.peer_text),
@@ -1720,7 +1720,7 @@ async fn accept_loop(shared: Arc<Shared>, listener: UnixListener) {
             uid: None,
             peer_text: "uid=? pid=?".to_owned(),
             identity: None,
-            unlogged: false,
+            end_unlogged: false,
         };
         tokio::spawn(serve(stream, guard));
     }
@@ -1938,7 +1938,7 @@ async fn handle_acquire(
     let (id, identity) = (guard.id, guard.identity);
     // Decided once, so a request is logged from start to end or, unless it
     // is granted, not at all.
-    guard.unlogged = shared.admit(Some(peer.uid), Noise::Request).is_none();
+    let unlogged = shared.admit(Some(peer.uid), Noise::Request).is_none();
     let (timeout, observing) = {
         let state = shared.lock();
         (state.config.handshake_timeout, state.observation.enabled)
@@ -1959,7 +1959,7 @@ async fn handle_acquire(
     } = match resolved {
         Ok(resolved) => resolved,
         Err((denial, warning)) => {
-            if guard.unlogged {
+            if unlogged {
                 shared.warn_unlogged(peer);
             } else {
                 shared.log(
@@ -2000,8 +2000,9 @@ async fn handle_acquire(
         format!(" command={command}")
     };
     let acquire_line = format!("{peer} acquire {}{command_note}", describe(request));
-    if !guard.unlogged {
+    if !unlogged {
         shared.log(LogLevel::Access, &acquire_line);
+        guard.end_unlogged = true;
     }
 
     // Submit and register the waiter under one lock, so no pump can run in
@@ -2029,7 +2030,7 @@ async fn handle_acquire(
     shared.rearm.notify_one();
     // Now, not when it ends: whoever reads the log must be able to tell
     // that a request may be waiting unlogged.
-    if guard.unlogged && !matches!(outcome, Reply::Granted { .. }) {
+    if unlogged && !matches!(outcome, Reply::Granted { .. }) {
         shared.warn_unlogged(peer);
     }
 
@@ -2054,8 +2055,9 @@ async fn handle_acquire(
     // client hangs up at once and the write fails.
     match &outcome {
         Reply::Denied { detail, .. } => {
-            if !guard.unlogged {
+            if !unlogged {
                 shared.log(LogLevel::Access, &format!("{peer} denied: {detail}"));
+                guard.end_unlogged = false;
             }
         }
         Reply::Granted {
@@ -2064,8 +2066,9 @@ async fn handle_acquire(
             hold_limit_ms,
             idle_limit_ms,
         } => {
-            if std::mem::take(&mut guard.unlogged) {
+            if unlogged {
                 shared.log(LogLevel::Access, &acquire_line);
+                guard.end_unlogged = true;
             }
             let mut limit_note = String::new();
             if *hold_limit_ms > 0 {

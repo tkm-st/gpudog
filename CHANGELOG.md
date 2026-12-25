@@ -113,6 +113,9 @@ release's section.
 *   With `idle_stop_ms`, work on a job's GPU by a process of another
     reservation that ends during a GPU observation no longer counts as idle
     time of the job.
+*   A request with an `acquire` line in the log always gets a `denied:` or
+    `released its reservation` line too. Sometimes it had neither, when its
+    client disconnected just as it was granted, denied or timed out.
 
 ## [0.0.2] - 2026-12-06
 
