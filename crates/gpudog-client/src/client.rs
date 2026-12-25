@@ -176,17 +176,27 @@ impl Client {
         }
     }
 
-    /// Sends `message` and returns the first reply, within `timeout`.
-    /// Dropping the pending I/O on expiry leaves the codec mid-frame, which
-    /// is fine: the error is terminal for this connection.
-    async fn request(&mut self, message: Message) -> Result<Message, ClientError> {
+    /// Sends `message` and returns the first reply, within `timeout`, with
+    /// the state to put back if it is the expected one. Until then the
+    /// client is `Closed`: after an error or a cancelled call, a late reply
+    /// would be taken for the next one. The socket stays open, since a holder
+    /// keeps its GPUs with it.
+    async fn request(&mut self, message: Message) -> Result<(Message, ClientState), ClientError> {
         let timeout = self.timeout;
-        tokio::time::timeout(timeout, async {
+        let state = std::mem::replace(&mut self.state, ClientState::Closed);
+        let reply = tokio::time::timeout(timeout, async {
             self.line.send(message).await?;
-            self.recv().await
+            loop {
+                match self.recv().await? {
+                    // The one message a holder is sent unasked.
+                    Message::IdleStop(_) if matches!(state, ClientState::Holding) => {}
+                    reply => return Ok::<_, ClientError>(reply),
+                }
+            }
         })
         .await
-        .map_err(|_| ClientError::Unresponsive(timeout))?
+        .map_err(|_| ClientError::Unresponsive(timeout))??;
+        Ok((reply, state))
     }
 
     /// Requests GPUs and waits until the daemon grants or refuses them,
@@ -250,7 +260,8 @@ impl Client {
         visible: &VisibleDevices,
         mut on_queued: impl FnMut(u32),
     ) -> Result<Granted, ClientError> {
-        let mut reply = self.request(prepared.clone().into()).await?;
+        // `Acquisition` sets the state.
+        let (mut reply, _) = self.request(prepared.clone().into()).await?;
         loop {
             match reply {
                 Message::Queued(queued) => on_queued(queued.position),
@@ -268,13 +279,20 @@ impl Client {
         }
     }
 
-    /// Round-trips a `Ping`, for `gpudog health`.
+    /// Round-trips a `Ping`, for `gpudog health`. After an error the client
+    /// cannot be used again, but a holder keeps its GPUs until it is dropped.
+    ///
+    /// For a holder, an `IdleStop` that arrived before the reply is dropped.
+    /// To receive it, use [`Client::into_reservation`] instead of pinging.
     pub async fn ping(&mut self) -> Result<(), ClientError> {
         if matches!(self.state, ClientState::Closed) {
             return Err(ClientError::Unexpected("client connection is closed"));
         }
         match self.request(Message::Ping).await? {
-            Message::Pong => Ok(()),
+            (Message::Pong, state) => {
+                self.state = state;
+                Ok(())
+            }
             _ => Err(ClientError::Unexpected("daemon did not answer a ping")),
         }
     }
@@ -282,10 +300,14 @@ impl Client {
     /// A read-only snapshot of the machine. Never acquires anything, so it
     /// may be polled repeatedly before acquisition. After a grant, this returns
     /// an error without releasing the reservation. Use another connection instead.
+    /// After any other error the client cannot be used again.
     pub async fn status(&mut self) -> Result<StatusReply, ClientError> {
         self.ready()?;
         match self.request(Message::Status).await? {
-            Message::StatusReply(reply) => Ok(reply),
+            (Message::StatusReply(reply), state) => {
+                self.state = state;
+                Ok(reply)
+            }
             _ => Err(ClientError::Unexpected(
                 "daemon sent an unexpected reply to status",
             )),

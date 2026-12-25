@@ -63,6 +63,10 @@ After acquisition succeeds, `Client` allows only `ping` and
 without releasing the GPUs. Open a separate connection to request status.
 `into_reservation` requires a successful acquisition.
 
+If `ping` or `status` fails or is cancelled after sending its request, the
+client cannot be used again, since a late reply would be taken for the next
+one. A holder keeps its GPUs until the client is dropped.
+
 Dropping a pending acquisition future closes the connection once request
 preparation succeeds, even if the caller retains `Client`.
 The cancelled client cannot be reused. Local validation errors before this

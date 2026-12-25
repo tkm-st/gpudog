@@ -844,6 +844,93 @@ async fn unanswered_ping_and_status_are_reported_as_unresponsive() {
 }
 
 #[tokio::test]
+async fn a_late_reply_is_never_taken_for_the_next_one() {
+    // The first request is given up on, by the timeout or by its caller, or
+    // gets a reply of the wrong kind; its real reply comes afterwards.
+    for case in ["timed out", "cancelled", "wrong reply"] {
+        let path = scratch_socket();
+        let (late, wait) = tokio::sync::oneshot::channel::<()>();
+        let (sent, arrived) = tokio::sync::oneshot::channel::<()>();
+        let peer = silent_daemon(&path, move |line| {
+            hello_then(line, move |mut line| async move {
+                assert!(matches!(line.next().await, Some(Ok(Message::Status))));
+                if case == "wrong reply" {
+                    line.send(Message::Pong).await.unwrap();
+                }
+                let _ = wait.await;
+                line.send(Message::StatusReply(StatusReply::default()))
+                    .await
+                    .unwrap();
+                sent.send(()).unwrap();
+                // Nothing more is asked; the end may show as a reset.
+                assert!(!matches!(line.next().await, Some(Ok(_))), "{case}");
+            })
+        });
+        let mut client = Client::connect_with_timeout(&path, SHORT).await.unwrap();
+        if case == "cancelled" {
+            let cancelled = tokio::time::timeout(SHORT / 5, client.status()).await;
+            assert!(cancelled.is_err());
+        } else {
+            assert!(client.status().await.is_err(), "{case}");
+        }
+        late.send(()).unwrap();
+        arrived.await.unwrap();
+        for error in [
+            client.status().await.err().unwrap(),
+            client.ping().await.err().unwrap(),
+        ] {
+            assert_eq!(error.to_string(), "client connection is closed", "{case}");
+        }
+        drop(client);
+        peer.await.unwrap();
+        std::fs::remove_file(path).unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_holders_ping_skips_an_idle_stop_and_keeps_the_gpus_if_unanswered() {
+    let path = scratch_socket();
+    let (check, checked) = tokio::sync::oneshot::channel::<()>();
+    let peer = silent_daemon(&path, |line| {
+        hello_then(line, |mut line| async move {
+            assert!(matches!(line.next().await, Some(Ok(Message::Acquire(_)))));
+            line.send(Message::Granted(Granted {
+                gpus: vec![0],
+                uuids: vec!["GPU-static-0".into()],
+                ..Granted::default()
+            }))
+            .await
+            .unwrap();
+            let idle_ms = 60_000;
+            line.send(Message::from(gpudog_core::protocol::IdleStop { idle_ms }))
+                .await
+                .unwrap();
+            assert!(matches!(line.next().await, Some(Ok(Message::Ping))));
+            line.send(Message::Pong).await.unwrap();
+            // The second one is not answered. The connection, which is the
+            // reservation, stays open all the same.
+            assert!(matches!(line.next().await, Some(Ok(Message::Ping))));
+            checked.await.unwrap();
+            assert!(tokio::time::timeout(SHORT / 5, line.next()).await.is_err());
+        })
+    });
+    let mut client = Client::connect_with_timeout(&path, SHORT).await.unwrap();
+    client
+        .acquire_with_visibility(&want(1), &test_view(), |_| {})
+        .await
+        .unwrap();
+    client.ping().await.unwrap();
+    assert!(matches!(
+        client.ping().await,
+        Err(ClientError::Unresponsive(_))
+    ));
+    check.send(()).unwrap();
+    peer.await.unwrap();
+    assert!(client.into_reservation().is_err());
+    std::fs::remove_file(path).unwrap();
+}
+
+#[tokio::test]
 async fn an_unanswered_acquire_is_unresponsive_but_waiting_in_the_queue_is_not() {
     // No first reply: bounded.
     let path = scratch_socket();
