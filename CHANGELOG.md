@@ -92,6 +92,9 @@ release's section.
 *   A client that does not read the daemon's replies can no longer keep its
     `granted gpus=`, `still holds its reservation after its hold limit` or
     `idle for` line out of the log.
+*   An idle stop that the daemon logs as
+    `could not ask the client to stop its command` is no longer sent later,
+    when the client reads again. That could stop a job after all.
 *   `gpudogd` refuses to start when it sees no GPU, with
     `cannot enumerate GPUs: no GPUs are visible in this CUDA environment`, so
     that systemd tries again. It started with 0 GPUs and refused every

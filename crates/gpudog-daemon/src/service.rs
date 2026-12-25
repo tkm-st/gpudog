@@ -2195,8 +2195,8 @@ async fn serve_holder(
         tokio::select! {
             // Cancel-safe: `Framed` keeps an unsent or partly read frame.
             message = async {
-                // Not flushed if only `IdleStop` is left: failing to send
-                // that must not end the hold.
+                // Not flushed if only part of an `IdleStop` is left: failing
+                // to send that must not end the hold.
                 if unsent {
                     flush(line).await?;
                     unsent = false;
@@ -2216,19 +2216,27 @@ async fn serve_holder(
                 }
             }, if idle_reached.is_some() => {
                 idle_reached = None;
-                send_idle_stop(shared, line, peer, id).await;
+                send_idle_stop(shared, line, peer, id, &mut unsent).await;
             }
         }
     }
 }
 
-/// How long [`send_idle_stop`] waits for its write.
-const IDLE_STOP_WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long [`send_idle_stop`] waits for its write; shorter in unit tests,
+/// which wait for it to end.
+const IDLE_STOP_WRITE_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 10 });
 
 /// Tells a holder whose GPUs stayed idle for its idle limit to stop its
 /// command, and logs it. A write that fails or stalls is logged only: the
-/// session goes on holding.
-async fn send_idle_stop(shared: &Shared, line: &mut Line, peer: &PeerCredentials, id: RequestId) {
+/// session goes on holding, and does not send the message later. `unsent`
+/// is [`serve_holder`]'s, cleared once its reply is sent.
+async fn send_idle_stop(
+    shared: &Shared,
+    line: &mut Line,
+    peer: &PeerCredentials,
+    id: RequestId,
+    unsent: &mut bool,
+) {
     let Some(idle_ms) = shared
         .lock()
         .sessions
@@ -2237,11 +2245,21 @@ async fn send_idle_stop(shared: &Shared, line: &mut Line, peer: &PeerCredentials
     else {
         return;
     };
-    let sent = tokio::time::timeout(
-        IDLE_STOP_WRITE_TIMEOUT,
-        write(line, protocol::IdleStop { idle_ms }),
-    )
+    let mut frame_size = None;
+    let sent = tokio::time::timeout(IDLE_STOP_WRITE_TIMEOUT, async {
+        // First, so that only `IdleStop` is buffered below.
+        flush(line).await?;
+        *unsent = false;
+        feed(line, protocol::IdleStop { idle_ms }).await?;
+        frame_size = Some(line.write_buffer().len());
+        flush(line).await
+    })
     .await;
+    // Not sent at all: forget it. The rest of a frame sent in part has to
+    // stay, or the client could not read what follows.
+    if !matches!(sent, Ok(Ok(()))) && frame_size == Some(line.write_buffer().len()) {
+        line.write_buffer_mut().clear();
+    }
     match sent {
         Ok(Ok(())) => shared.log(
             LogLevel::Access,

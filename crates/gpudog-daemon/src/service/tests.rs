@@ -2735,6 +2735,41 @@ async fn an_unread_idle_stop_does_not_delay_the_overdue_line() {
     assert_eq!(holder.recv().await, Some(Message::Pong));
 }
 
+/// Leaves `pings` replies unread until the daemon gives up on its idle stop,
+/// then reads them.
+async fn idle_stop_given_up_behind(pings: usize) {
+    let (service, source, events) = idle_service(150, Ok(vec![]));
+    let mut holder = hold_gpu_zero(&service).await;
+    // Busy until the socket is full, or the idle stop might still fit.
+    *source.lock().unwrap() = Ok(vec![on_gpu_zero(std::process::id(), Some(50))]);
+    for _ in 0..pings {
+        holder.send(Message::Ping).await;
+    }
+    *source.lock().unwrap() = Ok(vec![]);
+    within_seconds(20, || {
+        lines_with(&events, "could not ask the client to stop its command").len() == 1
+    })
+    .await;
+    // The log says that it was not sent, so it must not arrive after all.
+    for _ in 0..pings {
+        assert_eq!(holder.recv().await, Some(Message::Pong));
+    }
+    holder.send(Message::Ping).await;
+    assert_eq!(holder.recv().await, Some(Message::Pong));
+    assert!(service.with_scheduler(|s| s.holds(1)));
+    assert!(lines_with(&events, "asked the client to stop its command").is_empty());
+}
+
+#[tokio::test]
+async fn an_idle_stop_logged_as_not_sent_never_arrives() {
+    // With all replies in the socket, and with one still in the daemon.
+    let fit = pongs_that_fit();
+    tokio::join!(
+        idle_stop_given_up_behind(fit),
+        idle_stop_given_up_behind(fit + 1)
+    );
+}
+
 #[tokio::test]
 async fn a_holder_that_uses_its_gpus_is_never_asked_to_stop() {
     let me = std::process::id();
